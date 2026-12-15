@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|                  Asistente 3 - TP Fijo.mq5   (v5.53)              |
+//|                  Asistente 3 - TP Fijo.mq5   (v5.54)              |
 //|                                                                  |
 //|   Riesgo porcentual por nivel sobre el balance actual. Cada uno  |
 //|   de los niveles 1-20 tiene un porcentaje editable en Entradas.  |
@@ -13,7 +13,7 @@
 //|   y tabs OPERAR / CUENTA / POSIC / CONFIG.                       |
 //+------------------------------------------------------------------+
 #property copyright "Gestión Cuantitativa EA"
-#property version   "5.53"
+#property version   "5.54"
 #property strict
 
 //+------------------------------------------------------------------+
@@ -292,7 +292,7 @@ void ExportStateToFile()
    json += "  \"login\": " + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + ",\n";
    json += "  \"broker\": \"" + AccountInfoString(ACCOUNT_COMPANY) + "\",\n";
    json += "  \"server\": \"" + AccountInfoString(ACCOUNT_SERVER) + "\",\n";
-   json += "  \"version\": \"5.53\",\n";
+   json += "  \"version\": \"5.54\",\n";
    json += "  \"close_mode\": \"TP_FIJO_SL_PROTEGIDO_ALL_LEVELS\",\n";
    json += "  \"session_filter_enabled\": " + (InpUseSessionFilter ? "true" : "false") + ",\n";
    json += "  \"session_start\": \"" + InpSessionStart + "\",\n";
@@ -1429,7 +1429,7 @@ void BuildStaticStructure()
    g_PanelHeight=(ActiveTab==TAB_OPERAR)?PNL_H_OPERAR:PNL_H_DETAILS;
    ObjRect(PFX+"BG",x,y,W,g_PanelHeight,C'18,18,28',C'70,70,160',2);
    ObjRect(PFX+"TITLE_BG",x,y,W,30,C'8,8,42',C'70,70,200',1);
-   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.53  ",
+   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.54  ",
           clrGold,11,"Arial Bold",ANCHOR_CENTER);
    ObjLbl(PFX+"CUR",x+W-8,y+10,AcctCur(),C'150,150,190',7,"Arial Bold",ANCHOR_RIGHT_UPPER);
 
@@ -1562,7 +1562,7 @@ void BuildTabOperar()
    for(int level=1;level<=MaxActiveLevel();level++)
    {
       int col=(level-1)%5,row=(level-1)/5;
-      string buttonText=IntegerToString(level)+"  "+DoubleToString(LevelRiskPercent[level-1],1)+"%";
+      string buttonText=IntegerToString(level);
       ObjBtn(PFX_OP+"STEP"+IntegerToString(level),cx+col*(levelW+2),y+row*(levelH+2),levelW,levelH,
              buttonText,(level==CurrentStep)?clrGold:C'42,42,62',
              (level==CurrentStep)?clrBlack:clrWhite,7,"Arial Bold");
@@ -2714,7 +2714,7 @@ int OnInit()
    // Exportar estado inicial
    ExportStateToFile();
 
-   Print("EA v5.53 TP FIJO | Nivel ",CurrentStep," riesgo ",RiskPercentText(),"% del balance actual",
+   Print("EA v5.54 TP FIJO | Nivel ",CurrentStep," riesgo ",RiskPercentText(),"% del balance actual",
          " | SL protegido: ",(g_ProtectedSLEnabled?"ACTIVO":"OFF"),
          " = ",DoubleToString(RiskUSD,2)," ",AcctCur()," por op",
          " | SL división ", DoubleToString(RiskDivPoints,0), " pts -> lote ", DoubleToString(g_Lots,2),
