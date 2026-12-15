@@ -7,7 +7,7 @@ La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.52). Incluye niveles 1–
 
 ### Niveles 1–20
 
-- El panel OPERAR vuelve a mostrar los botones de nivel 1 al 20. Seleccionar uno actualiza el lote proyectado y el nivel queda guardado entre reinicios.
+- El panel OPERAR muestra los botones desde el nivel 1 hasta `InpLevelsToShow` (1–20, predeterminado 20). Por ejemplo, si configuras 16, solo aparecen los niveles 1–16. El selector y la progresión automática quedan limitados a ese máximo; si luego reduces el valor, el nivel guardado se ajusta al nuevo límite.
 - En las Entradas del EA puedes configurar `InpRiskPercentLevel1` … `InpRiskPercentLevel20`. Cada valor es un porcentaje independiente del **balance actual**; todos arrancan en 4.0% para conservar el riesgo inicial anterior. Ajusta cada nivel a tu plan antes de operar.
 - El EA aumenta un nivel al detectar un cierre negativo; un cierre positivo sin SL protegido vuelve al nivel 1. Una salida positiva por SL protegido reduce tres niveles (o cuatro desde nivel 10), sin bajar de 1. Los niveles se limitan a 20. Como antes, si se ejecutan varias órdenes divididas, cada posición cerrada se evalúa individualmente.
 - El importe del nivel se redondea hacia arriba a la unidad entera de la moneda de cuenta. El cálculo del lote usa `InpRiskDivPoints`; si no coincide con el SL de la orden, la pérdida real estimada puede diferir del importe objetivo. La pestaña CONFIG y el indicador “SI PIERDE” muestran esa proyección.
@@ -153,7 +153,7 @@ Los cierres automáticos solo abarcan el símbolo del gráfico y el `InpMagicNum
 
 ## JSON para el dashboard
 
-El estado exportado (`GQP_*_state.json`) incluye `current_level`, `level_risk_percent`, `risk_base_mode: current_balance`,
+El estado exportado (`GQP_*_state.json`) incluye `current_level`, `levels_to_show`, `level_risk_percent`, `risk_base_mode: current_balance`,
 `risk_base` (balance actual), `trailing_stop` y los puntos de activación/protección. `lots_mode` vale
 `from_level_percent_of_current_balance`. Los campos históricos `risk_base_capital` y
 `risk_base_start_balance` se conservan por compatibilidad, pero no dimensionan los lotes de nivel.

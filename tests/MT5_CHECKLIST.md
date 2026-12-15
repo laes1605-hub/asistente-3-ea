@@ -7,7 +7,9 @@ Pendiente de ejecutar en MT5: el entorno de desarrollo no dispone de MetaEditor 
 - [ ] Compilar `Asistente 3 - TP Fijo.mq5` con F7. Verificar que no hay errores y revisar las advertencias.
 - [ ] Cargar el `.ex5` recién generado y comprobar v5.52 en el título.
 - [ ] Recorrer OPERAR/CUENTA/POSIC./CONFIG; comprobar que los botones y la franja de mensajes no se solapan.
-- [ ] Verificar en OPERAR los botones 1–20; el nivel seleccionado debe destacarse y persistir al reiniciar.
+- [ ] Configurar `InpLevelsToShow=16`: deben mostrarse exactamente botones 1–16; nivel 17 no seleccionable. Repetir con 19 y con 1.
+- [ ] El nivel seleccionado debe destacarse y persistir al reiniciar; al reducir `InpLevelsToShow` por debajo del nivel guardado, debe ajustarse al máximo configurado.
+- [ ] Tras una pérdida, la progresión no debe pasar del límite de `InpLevelsToShow`.
 - [ ] Probar varios porcentajes distintos por nivel y confirmar que el monto objetivo corresponde al balance actual, no a equity ni al máximo histórico.
 - [ ] Con `InpEnableTrailingLevels12=false`, comprobar que no se modifica el SL de los niveles 1–2.
 - [ ] Activar la opción en demo; solo niveles 1–2 deben mover el SL una vez al alcanzar `InpActivationPoints`, fijándolo a `InpProtectedSL` puntos desde la entrada.

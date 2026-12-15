@@ -33,6 +33,7 @@ input double InpSL_Points        = 95;      // Stop Loss inicial en puntos
 input double InpTP_Points        = 305;     // Take Profit en puntos (cierre directo)
 
 input group "=== RIESGO POR NIVEL (% DEL BALANCE ACTUAL) ==="
+input int    InpLevelsToShow       = 20;   // Mostrar y permitir niveles desde 1 hasta este valor
 input double InpRiskPercentLevel1  = 4.0; // Porcentaje aplicado al balance actual
 input double InpRiskPercentLevel2  = 4.0;
 input double InpRiskPercentLevel3  = 4.0;
@@ -217,6 +218,7 @@ void LoadLevelRiskPercents();
 void ManageOpenPositions();
 bool ModifySL(ulong ticket,double newSL);
 int StepFromComment(string comment);
+int MaxActiveLevel();
 void UpdateHighWaterBalance();
 void UpdateRiskBase();
 void UpdateRiskAmount();
@@ -299,6 +301,7 @@ void ExportStateToFile()
    string lotsMode="from_level_percent_of_current_balance";
    json += "  \"risk_percent\": " + RiskPercentText() + ",\n";
    json += "  \"current_level\": " + IntegerToString(CurrentStep) + ",\n";
+   json += "  \"levels_to_show\": " + IntegerToString(MaxActiveLevel()) + ",\n";
    json += "  \"level_risk_percent\": " + RiskPercentText() + ",\n";
    json += "  \"risk_base_mode\": \"" + baseMode + "\",\n";
    json += "  \"risk_base\": " + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",\n";
@@ -673,7 +676,7 @@ void LoadState()
    if(GlobalVariableCheck(GV_STEP))
    {
       int savedStep=(int)GlobalVariableGet(GV_STEP);
-      if(savedStep>=1&&savedStep<=20) CurrentStep=savedStep;
+      if(savedStep>=1&&savedStep<=20) CurrentStep=MathMin(savedStep,MaxActiveLevel());
    }
    LoadLevelRiskPercents();
    RiskPercent=LevelRiskPercent[CurrentStep-1];
@@ -705,6 +708,7 @@ void LoadState()
 
    // El archivo de respaldo restaura el divisor solo si sus inputs coinciden.
    if(!loadedGV) LoadStateFromFile(true);
+   CurrentStep=MathMax(1,MathMin(CurrentStep,MaxActiveLevel()));
    // Vuelve a aplicar el porcentaje del nivel después de restaurar la configuración.
    RiskPercent=LevelRiskPercent[CurrentStep-1];
 
@@ -1205,6 +1209,11 @@ void EnforceSLTP()
    }
 }
 
+int MaxActiveLevel()
+{
+   return MathMax(1,MathMin(20,InpLevelsToShow));
+}
+
 int StepFromComment(string comment)
 {
    int marker=StringFind(comment,"_L");
@@ -1527,10 +1536,11 @@ void BuildTabOperar()
       C'160,160,190',7,"Arial");
    y+=42;
 
-   ObjLbl(PFX_OP+"LEVEL_LABEL",cx+2,y,"NIVEL DE OPERACIÓN · RIESGO % DEL BALANCE",clrSilver,8,"Arial Bold");
+   ObjLbl(PFX_OP+"LEVEL_LABEL",cx+2,y,
+      StringFormat("NIVELES 1-%d · RIESGO %% DEL BALANCE",MaxActiveLevel()),clrSilver,8,"Arial Bold");
    y+=15;
    int levelW=(cw-8)/5,levelH=23;
-   for(int level=1;level<=20;level++)
+   for(int level=1;level<=MaxActiveLevel();level++)
    {
       int col=(level-1)%5,row=(level-1)/5;
       string buttonText=IntegerToString(level)+"  "+DoubleToString(LevelRiskPercent[level-1],1)+"%";
@@ -1725,8 +1735,8 @@ void BuildTabConfig()
    cfgL[17]="Máximo balance";
    cfgV[17]=StringFormat("%.2f %s",g_HighWaterBalance,cur);
    cfgC[17]=clrDodgerBlue;
-   cfgL[18]="Login"; cfgV[18]=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)); cfgC[18]=clrYellow;
-   cfgL[19]="Broker"; cfgV[19]=AccountInfoString(ACCOUNT_COMPANY); cfgC[19]=clrSilver;
+   cfgL[18]="Niveles mostrados"; cfgV[18]=IntegerToString(MaxActiveLevel()); cfgC[18]=clrYellow;
+   cfgL[19]="Login / broker"; cfgV[19]=StringFormat("%d · %s",(int)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_COMPANY)); cfgC[19]=clrSilver;
    cfgL[20]="Archivo estado"; cfgV[20]=g_StateFileName; cfgC[20]=clrSilver;
 
    for(int i=0;i<CFG_ROWS;i++)
@@ -1905,7 +1915,7 @@ void LogClosedTrade(const TradeRecord &rec)
    int previousStep=CurrentStep;
    if(cp>0.0&&!rec.slMoved) CurrentStep=1;
    else if(cp>0.0&&rec.slMoved) CurrentStep=MathMax(1,CurrentStep-((rec.stepLevel<10)?3:4));
-   else if(cp<0.0) CurrentStep=MathMin(20,CurrentStep+1);
+   else if(cp<0.0) CurrentStep=MathMin(MaxActiveLevel(),CurrentStep+1);
    if(CurrentStep!=previousStep)
    {
       RecalcLots(); SaveState(); ExportStateToFile();
@@ -2603,6 +2613,8 @@ int OnInit()
 
    if(g_LimitPrice > 0.0) UpdateLimitLine();
 
+   if(InpLevelsToShow<1||InpLevelsToShow>20)
+      Print("⚠ InpLevelsToShow debe estar entre 1 y 20; se usará ",MaxActiveLevel(),".");
    if(LevelRiskPercent[CurrentStep-1]<=0)
       Print("⚠ El porcentaje del nivel actual debe ser mayor que cero; las entradas quedarán bloqueadas.");
    if(InpRiskBaseMode==RISK_BASE_CAPITAL&&InpBaseCapital<=0.0)
@@ -2758,7 +2770,7 @@ void OnChartEvent(const int id,const long &lparam,
    if(StringFind(sparam,PFX_OP+"STEP")==0)
    {
       int selected=(int)StringToInteger(StringSubstr(sparam,StringLen(PFX_OP+"STEP")));
-      if(selected>=1&&selected<=20)
+      if(selected>=1&&selected<=MaxActiveLevel())
       {
          CurrentStep=selected;
          RecalcLots(); SaveState(); ExportStateToFile(); UpdateInfoBar(); RebuildActiveTab();

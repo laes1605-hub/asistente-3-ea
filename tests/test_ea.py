@@ -89,6 +89,14 @@ class SourceContracts(unittest.TestCase):
         self.assertIn('GlobalVariableSet(GV_STEP,(double)CurrentStep)', function("SaveState"))
         self.assertIn('current_level', function("ExportStateToFile"))
 
+    def test_visible_level_count_limits_buttons_selection_and_progression(self):
+        self.assertIn('input int    InpLevelsToShow       = 20;', SOURCE)
+        self.assertIn('return MathMax(1,MathMin(20,InpLevelsToShow));', function("MaxActiveLevel"))
+        self.assertIn('level<=MaxActiveLevel()', function("BuildTabOperar"))
+        self.assertIn('selected>=1&&selected<=MaxActiveLevel()', SOURCE)
+        self.assertIn('CurrentStep=MathMin(MaxActiveLevel(),CurrentStep+1)', function("LogClosedTrade"))
+        self.assertIn('levels_to_show', function("ExportStateToFile"))
+
     def test_level_1_2_protection_is_optional_and_uses_legacy_lock(self):
         body = function("ManageOpenPositions")
         self.assertIn('if(!InpEnableTrailingLevels12||InpActivationPoints<=0.0) return;', body)
