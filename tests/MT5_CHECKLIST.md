@@ -1,25 +1,27 @@
-# Validación v5.52 en MetaTrader 5 (cuenta DEMO)
+# Validación v5.53 en MetaTrader 5 (cuenta DEMO)
 
 Pendiente de ejecutar en MT5: el entorno de desarrollo no dispone de MetaEditor ni del terminal.
 
 ## Compilación y panel
 
 - [ ] Compilar `Asistente 3 - TP Fijo.mq5` con F7. Verificar que no hay errores y revisar las advertencias.
-- [ ] Cargar el `.ex5` recién generado y comprobar v5.52 en el título.
+- [ ] Cargar el `.ex5` recién generado y comprobar v5.53 en el título.
 - [ ] Recorrer OPERAR/CUENTA/POSIC./CONFIG; comprobar que los botones y la franja de mensajes no se solapan.
 - [ ] Configurar `InpLevelsToShow=16`: deben mostrarse exactamente botones 1–16; nivel 17 no seleccionable. Repetir con 19 y con 1.
 - [ ] El nivel seleccionado debe destacarse y persistir al reiniciar; al reducir `InpLevelsToShow` por debajo del nivel guardado, debe ajustarse al máximo configurado.
 - [ ] Tras una pérdida, la progresión no debe pasar del límite de `InpLevelsToShow`.
 - [ ] Probar varios porcentajes distintos por nivel y confirmar que el monto objetivo corresponde al balance actual, no a equity ni al máximo histórico.
-- [ ] Con `InpEnableTrailingLevels12=false`, comprobar que no se modifica el SL de los niveles 1–2.
-- [ ] Activar la opción en demo; solo niveles 1–2 deben mover el SL una vez al alcanzar `InpActivationPoints`, fijándolo a `InpProtectedSL` puntos desde la entrada.
-- [ ] Probar los lados BUY y SELL; verificar que el SL protegido solo mejora el SL actual y no se mueve en los niveles 3–20.
+- [ ] Con SL PROTEGIDO apagado, verificar que no cambia el SL de operaciones en varios niveles.
+- [ ] Activarlo desde el panel; en operaciones de niveles bajo, medio y alto, el SL debe moverse una vez al llegar a `InpActivationPoints`, a `InpProtectedSL` puntos desde la entrada.
+- [ ] Desactivarlo y comprobar que los SL protegidos vuelven al SL original; ante un rechazo del broker, verificar el aviso y los reintentos.
+- [ ] Reiniciar el EA y confirmar que el estado elegido con el botón persiste.
+- [ ] Probar BUY y SELL en niveles 1, intermedio y máximo; el SL protegido solo mejora el SL actual en cada nivel.
 - [ ] Probar POSIC. con 0, 1 y más de 6 operaciones, scroll y tickets largos.
 - [ ] Si la ventana es pequeña, ajustar `InpPanelY` para ver el panel completo.
 
 ## Reset del máximo
 
-- [ ] Abrir dos gráficos de símbolos distintos, misma cuenta, ambos con v5.52 y distinto magic.
+- [ ] Abrir dos gráficos de símbolos distintos, misma cuenta, ambos con v5.53 y distinto magic.
 - [ ] Con máximo guardado mayor que el saldo, cancelar el diálogo de reset: nada debe cambiar.
 - [ ] Confirmar reset: máximo = balance, no equidad; las estadísticas se actualizan (el porcentaje de nivel sigue usando el balance actual).
 - [ ] Verificar el otro gráfico tras su siguiente timer, guardar su estado, retirarlo y volver a cargarlo:
@@ -59,7 +61,7 @@ Pendiente de ejecutar en MT5: el entorno de desarrollo no dispone de MetaEditor 
 - [ ] Cambiar de pestaña y esperar ticks/timer: el último mensaje no se pierde.
 - [ ] Leer JSON con un parser: campos de mensaje/código de error lógico/hora presentes; comillas del comentario escapadas.
 
-## Redondeo del lotaje v5.51 (se conserva en v5.52)
+## Redondeo del lotaje v5.51 (se conserva en v5.53)
 
 - [ ] Paso 0.01, cociente 1.231: lote 1.24. Cociente exacto 1.23: conservar 1.23.
 - [ ] Paso 0.001, cociente 0.1231: lote 0.124. Paso 0.25, cociente 1.26: lote 1.50.
