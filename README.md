@@ -1,7 +1,20 @@
 # Asistente 3 EA
 
-La versión de riesgo porcentual es `Asistente 3 - TP Fijo.mq5` (v5.51).
+La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.52). Incluye niveles 1–20 calculados como porcentaje del balance actual y gestión opcional de SL protegido en niveles 1–2.
 
+
+## Novedades v5.52: riesgo por nivel y SL protegido opcional
+
+### Niveles 1–20
+
+- El panel OPERAR muestra los botones desde el nivel 1 hasta `InpLevelsToShow` (1–20, predeterminado 20). Por ejemplo, si configuras 16, solo aparecen los niveles 1–16. El selector y la progresión automática quedan limitados a ese máximo; si luego reduces el valor, el nivel guardado se ajusta al nuevo límite.
+- En las Entradas del EA puedes configurar `InpRiskPercentLevel1` … `InpRiskPercentLevel20`. Cada valor es un porcentaje independiente del **balance actual**; todos arrancan en 4.0% para conservar el riesgo inicial anterior. Ajusta cada nivel a tu plan antes de operar.
+- El EA aumenta un nivel al detectar un cierre negativo; un cierre positivo sin SL protegido vuelve al nivel 1. Una salida positiva por SL protegido reduce tres niveles (o cuatro desde nivel 10), sin bajar de 1. Los niveles se limitan a 20. Como antes, si se ejecutan varias órdenes divididas, cada posición cerrada se evalúa individualmente.
+- El importe del nivel se redondea hacia arriba a la unidad entera de la moneda de cuenta. El cálculo del lote usa `InpRiskDivPoints`; si no coincide con el SL de la orden, la pérdida real estimada puede diferir del importe objetivo. La pestaña CONFIG y el indicador “SI PIERDE” muestran esa proyección.
+
+### SL protegido opcional de niveles 1–2
+
+`InpEnableTrailingLevels12` está desactivado de forma predeterminada. Si lo activas, solo operaciones etiquetadas con nivel 1 o 2 podrán usar la protección recuperada de la versión anterior: al alcanzar `InpActivationPoints`, mueve una sola vez el SL a `InpProtectedSL` puntos desde la entrada. No es un trailing continuo; una vez movido, el SL permanece fijo. Los demás niveles mantienen su SL original.
 
 ## Novedad v5.51: lotaje redondeado hacia arriba
 
@@ -23,6 +36,8 @@ objetivo a la unidad monetaria superior no cambia.
 
 ## Novedades v5.50: reset, cierres manuales y diagnóstico
 
+> Nota de compatibilidad: la descripción de sizing basada en máximo/capital base que sigue pertenecía a v5.50–v5.51. Desde v5.52 el tamaño se calcula con el porcentaje del nivel sobre el balance actual; el máximo/base quedan como estadísticas.
+
 ### Reiniciar el máximo histórico
 
 En **CONFIG → Reiniciar máximo al balance actual**, confirma el aviso. El máximo pasa al
@@ -30,13 +45,12 @@ En **CONFIG → Reiniciar máximo al balance actual**, confirma el aviso. El má
 Por ejemplo: máximo 1,200, balance tras un retiro 800 → nuevo máximo 800; con riesgo del 4%,
 el objetivo pasa de 48 a 32. Desde ese momento vuelve a subir cuando el balance supere el nuevo máximo.
 
-- Recalcula riesgo y lote, sin cerrar posiciones ni cambiar sus SL/TP.
+- Recalcula el estado estadístico y refresca la interfaz, sin cerrar posiciones ni cambiar sus SL/TP. En v5.52 los lotes se calculan con el porcentaje del nivel sobre el balance actual.
 - Se guarda en la variable global de cuenta y en `MQL5/Files/GQP_HWM_*.dat`.
 - Se comparte entre símbolos y magic numbers de la misma cuenta/servidor/moneda **en el mismo terminal**.
   Los demás gráficos recogen el cambio en el siguiente tick/temporizador, incluso al guardar o salir.
-- Es distinto de **Reiniciar base**: en modo capital base, reiniciar el máximo histórico **no** modifica
-  el capital base ni su referencia. Usa el botón de base si lo que deseas es reiniciar ese cálculo.
-- Actualiza **todas** las instancias de TP Fijo a v5.50: una versión antigua no conoce la nueva sincronización.
+- El máximo histórico y la antigua base de capital se conservan como estadísticas de compatibilidad; desde v5.52 no afectan el tamaño de los lotes por nivel.
+- Actualiza **todas** las instancias de TP Fijo a la misma versión; una versión antigua no conoce la nueva sincronización.
 - Si no puede guardar el respaldo en archivo, lo avisa; el valor queda en la variable global del terminal.
 
 ### Cerrar operaciones del par
@@ -85,7 +99,7 @@ entero `datetime` de MQL5). El texto se escapa para admitir comentarios del brok
 
 1. Abre **`Asistente 3 - TP Fijo.mq5`** en MetaEditor y compila con **F7**.
 2. Usa el nuevo **`Asistente 3 - TP Fijo.ex5`** en los gráficos; el `Asistente 3.ex5` del repositorio
-   corresponde a otra versión y **no** contiene estos cambios. `Asistente 3.mq5` tampoco se ha modificado.
+   corresponde a otra versión y **no** contiene estos cambios. `Asistente 3.mq5` tampoco se ha modificado. El archivo `.ex5` no se puede generar en este entorno.
 3. Prueba primero en demo siguiendo [la lista de comprobación](tests/MT5_CHECKLIST.md).
 
 Pruebas locales: `python -m unittest discover -s tests -v` (Python 3 y `g++`). Revisan contratos del
@@ -108,43 +122,23 @@ La moneda de la cuenta se indica una sola vez, a la derecha de la barra de títu
 abrevian (`100.0K`, `1.25M`) para que quepan en la celda. El valor de LOTE se pinta en naranja —y con `⚠`—
 cuando el broker obliga a usar su lote mínimo o máximo.
 
-Debajo, OPERAR muestra un bloque **informativo** con el riesgo activo (`RIESGO 4% · BASE ...`), el precio
-para las órdenes LIMIT con sus botones de ayuda (`USAR ASK`, `USAR BID`, `RESET`) y los botones BUY / SELL / BUY LIMIT / SELL LIMIT. Las pestañas CUENTA, POSIC. y
-CONFIG se mantienen.
+Debajo, OPERAR muestra el riesgo activo del nivel seleccionado (`NIVEL N · RIESGO X% DEL BALANCE`), los
+selectores 1–20, el precio para las órdenes LIMIT y los botones BUY / SELL / BUY LIMIT / SELL LIMIT.
+Las pestañas CUENTA, POSIC. y CONFIG se mantienen.
 
-## Riesgo porcentual
+## Riesgo porcentual por nivel
 
-`InpRiskPercent` es el porcentaje que se arriesga por operación (por defecto, 4%). **Solo se puede cambiar
-en las Entradas de MetaTrader**: el panel ya no tiene campo editable y los comandos del dashboard
-(`set_risk_percent` / `set_risk_usd`) se ignoran con un aviso en el log. El monto objetivo se redondea hacia
-arriba a la unidad entera de la moneda de la cuenta (4% de 1,001 = 40.04 → 41); el lote se ajusta hacia arriba
-al paso del broker, conservando los múltiplos exactos. Si el lote mínimo supera el objetivo, se usa el mínimo
-y se indica la advertencia correspondiente.
+Cada nivel tiene su propio porcentaje editable en las Entradas (`InpRiskPercentLevel1` a `InpRiskPercentLevel20`). El monto objetivo se calcula como porcentaje del **balance actual**, nunca de la equidad ni del máximo histórico. Por ejemplo, con balance 1,000 y nivel 3 en 2.5%, el objetivo de riesgo de ese nivel es 25 (antes del redondeo hacia arriba a la unidad monetaria).
 
-## Base de cálculo del riesgo
+Los veinte niveles comienzan en 4.0% para mantener el ajuste previo. **No es una progresión de riesgo automática:** configura los porcentajes que quieras para cada nivel. Cambiar el nivel desde OPERAR selecciona su porcentaje; el selector y el nivel activo se conservan al reiniciar.
 
-El porcentaje se aplica sobre una **base**, y hay dos modos (`InpRiskBaseMode`):
+El lote se calcula con `InpRiskDivPoints` y el valor por punto del símbolo. El divisor puede diferir de `InpSL_Points`, por lo que el riesgo monetario objetivo y la pérdida proyectada al SL podrían diferir. Revisa las cifras **RIESGO**, **SI PIERDE** y la pestaña CONFIG. El lote mínimo/máximo del broker también puede hacer que la pérdida proyectada exceda el objetivo.
 
-- **Balance completo** (`RISK_BASE_FULL_BALANCE`, por defecto): la base es el máximo balance histórico de la
-  cuenta. Máximo 1,000 → riesgo 40; al llegar a 1,200 → 48; si el balance cae a 1,056 el riesgo sigue siendo
-  48 hasta que el balance supere 1,200. El máximo se conserva entre reinicios y entre gráficos de la misma
-  cuenta.
-- **Capital base** (`RISK_BASE_CAPITAL`): se arriesga sobre un importe fijo, no sobre el balance completo. Con
-  `InpBaseCapital = 1500` en una cuenta de 10,000, la base arranca en 1,500 y el riesgo inicial es 60 (4%).
-  A partir de ahí **la base crece con todas las ganancias posteriores y nunca baja**: si el balance sube a
-  10,300, la base pasa a 1,800 y el riesgo a 72; si después el balance cae a 10,100, la base se queda en
-  1,800. Solo toma los 1,500 iniciales del balance, pero capitaliza todo lo que esos 1,500 vayan ganando.
+La base histórica configurable (`InpRiskBaseMode` / `InpBaseCapital`) ya no determina los lotes de los niveles; se conserva para las estadísticas de máximo/base y compatibilidad con los respaldos. El dimensionamiento por nivel usa siempre el balance actual.
 
-  El balance de referencia se captura la primera vez que el EA corre con ese capital base y se guarda
-  (variable global + `Terminal\MQL5\Files\GQP_BASE_*.dat`), de modo que sobrevive a reinicios y cambios de
-  gráfico. Se reinicia automáticamente cuando cambias `InpBaseCapital`, o a mano con el botón
-  **⟲ Reiniciar base** de la pestaña CONFIG (toma el balance actual como nueva referencia).
+## Base histórica
 
-  Los depósitos y retiros mueven el balance igual que una ganancia o una pérdida: si haces un depósito
-  grande y no quieres que cuente como ganancia de la base, pulsa **⟲ Reiniciar base**.
-
-En CONFIG se puede ver el modo activo, la base actual, el capital base y el balance de referencia; en CUENTA,
-la base de riesgo y el lote de la próxima operación.
+El máximo balance, el capital de referencia y el botón para reiniciar el máximo siguen guardándose como estadísticas auxiliares. No cambian el importe objetivo por nivel, que siempre es porcentaje del balance actual. El máximo se conserva entre reinicios y entre gráficos de la misma cuenta; el panel CONFIG lo muestra como dato informativo.
 
 ## Horarios y cierres
 
@@ -159,13 +153,9 @@ Los cierres automáticos solo abarcan el símbolo del gráfico y el `InpMagicNum
 
 ## JSON para el dashboard
 
-El estado exportado (`GQP_*_state.json`) mantiene los campos anteriores y añade los de la base de riesgo:
-
-- `risk_base_mode`: `full_balance` o `capital_base`.
-- `risk_base`: base efectiva sobre la que se aplica el porcentaje.
-- `risk_base_capital` y `risk_base_start_balance`: capital base configurado y balance de referencia.
-- `lots_mode` pasa a `from_capital_base_percent` cuando se usa capital base.
-- `expected_loss_percent_risk_base` (el campo `expected_loss_percent_high_water` se mantiene y ahora es
-  relativo a la base activa).
-
-El riesgo es de solo lectura para el dashboard: cualquier intento de cambiarlo por comando se ignora.
+El estado exportado (`GQP_*_state.json`) incluye `current_level`, `levels_to_show`, `level_risk_percent`, `risk_base_mode: current_balance`,
+`risk_base` (balance actual), `trailing_stop` y los puntos de activación/protección. `lots_mode` vale
+`from_level_percent_of_current_balance`. Los campos históricos `risk_base_capital` y
+`risk_base_start_balance` se conservan por compatibilidad, pero no dimensionan los lotes de nivel.
+`expected_loss_percent_balance` muestra la pérdida proyectada como porcentaje del balance actual. El riesgo
+es de solo lectura para el dashboard: cualquier intento de cambiarlo por comando se ignora.
