@@ -82,6 +82,21 @@ class SourceContracts(unittest.TestCase):
         self.assertIn('g_HighWaterBalance-prevHighWater', function("OnTick"))
         self.assertIn('g_HighWaterBalance-previousHighWater', function("OnTimer"))
 
+    def test_twenty_level_percentages_use_current_balance(self):
+        self.assertEqual(len(re.findall(r'input double InpRiskPercentLevel\d+\s*=', SOURCE)), 20)
+        self.assertIn('double rawRisk=currentBalance*RiskPercent/100.0;', function("UpdateRiskAmount"))
+        self.assertIn('LevelRiskPercent[level-1]', function("BuildTabOperar"))
+        self.assertIn('GlobalVariableSet(GV_STEP,(double)CurrentStep)', function("SaveState"))
+        self.assertIn('current_level', function("ExportStateToFile"))
+
+    def test_level_1_2_protection_is_optional_and_uses_legacy_lock(self):
+        body = function("ManageOpenPositions")
+        self.assertIn('if(!InpEnableTrailingLevels12||InpActivationPoints<=0.0) return;', body)
+        self.assertIn('g_Trades[i].stepLevel>2', body)
+        self.assertIn('openPrice+InpProtectedSL*point', body)
+        self.assertIn('g_Trades[i].slMoved=true', body)
+        self.assertIn('ManageOpenPositions();', function("OnTick"))
+
     def test_mql_delimiters(self):
         # Ignorar comentarios, strings, caracteres y colores MQL antes de contar delimitadores.
         stripped = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '', SOURCE, flags=re.S)

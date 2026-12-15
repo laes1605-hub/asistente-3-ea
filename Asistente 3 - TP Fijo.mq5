@@ -1,22 +1,19 @@
 //+------------------------------------------------------------------+
-//|                  Asistente 3 - TP Fijo.mq5   (v5.51)              |
+//|                  Asistente 3 - TP Fijo.mq5   (v5.52)              |
 //|                                                                  |
-//|   Riesgo porcentual sobre una base: el máximo balance histórico  |
-//|   (balance completo) o un capital base que arranca en un importe |
-//|   fijo y solo crece con las ganancias posteriores. El porcentaje |
-//|   de riesgo se define ÚNICAMENTE en las Entradas (InpRiskPercent)|
-//|   y el panel lo muestra como texto informativo.                  |
-//|   El monto se redondea hacia arriba a la unidad entera de la     |
-//|   cuenta y la base nunca disminuye, incluso tras pérdidas.       |
+//|   Riesgo porcentual por nivel sobre el balance actual. Cada uno  |
+//|   de los niveles 1-20 tiene un porcentaje editable en Entradas.  |
+//|   El importe se redondea hacia arriba a la unidad monetaria.    |
+//|   Los lotes se calculan con un divisor de puntos configurable.   |
 //|   El lote se calcula con el divisor de puntos y se ajusta hacia  |
 //|   arriba al paso del broker, respetando su mínimo y máximo.      |
-//|   El SL/TP de cada operación siguen siendo fijos; no hay trailing.|
+//|   SL/TP fijos; SL protegido opcional solo en niveles 1 y 2.      |
 //|   Del resto, igual que el original: linea de limite, split de    |
 //|   lotes, enforce de SL/TP, JSON para el dashboard, persistencia  |
 //|   y tabs OPERAR / CUENTA / POSIC / CONFIG.                       |
 //+------------------------------------------------------------------+
 #property copyright "Gestión Cuantitativa EA"
-#property version   "5.51"
+#property version   "5.52"
 #property strict
 
 //+------------------------------------------------------------------+
@@ -32,17 +29,41 @@ enum ENUM_RISK_BASE_MODE
 //| INPUTS                                                           |
 //+------------------------------------------------------------------+
 input group "=== STOP LOSS / TAKE PROFIT ==="
-input double InpSL_Points        = 95;      // Stop Loss en puntos (fijo, sin trailing)
+input double InpSL_Points        = 95;      // Stop Loss inicial en puntos
 input double InpTP_Points        = 305;     // Take Profit en puntos (cierre directo)
 
-input group "=== RIESGO PORCENTUAL (SOLO DESDE ENTRADAS) ==="
-input double InpRiskPercent      = 4.0;     // Porcentaje de la base de riesgo por operación
+input group "=== RIESGO POR NIVEL (% DEL BALANCE ACTUAL) ==="
+input double InpRiskPercentLevel1  = 4.0; // Porcentaje aplicado al balance actual
+input double InpRiskPercentLevel2  = 4.0;
+input double InpRiskPercentLevel3  = 4.0;
+input double InpRiskPercentLevel4  = 4.0;
+input double InpRiskPercentLevel5  = 4.0;
+input double InpRiskPercentLevel6  = 4.0;
+input double InpRiskPercentLevel7  = 4.0;
+input double InpRiskPercentLevel8  = 4.0;
+input double InpRiskPercentLevel9  = 4.0;
+input double InpRiskPercentLevel10 = 4.0;
+input double InpRiskPercentLevel11 = 4.0;
+input double InpRiskPercentLevel12 = 4.0;
+input double InpRiskPercentLevel13 = 4.0;
+input double InpRiskPercentLevel14 = 4.0;
+input double InpRiskPercentLevel15 = 4.0;
+input double InpRiskPercentLevel16 = 4.0;
+input double InpRiskPercentLevel17 = 4.0;
+input double InpRiskPercentLevel18 = 4.0;
+input double InpRiskPercentLevel19 = 4.0;
+input double InpRiskPercentLevel20 = 4.0;
 input double InpRiskDivPoints    = 100;     // Puntos de división para calcular el lote
-                                             // OJO: puede ser distinto del SL real de la orden
+                                             // Puede diferir del SL real de la orden
 
-input group "=== BASE DE CÁLCULO DEL RIESGO ==="
-input ENUM_RISK_BASE_MODE InpRiskBaseMode = RISK_BASE_FULL_BALANCE; // Balance completo o capital base
-input double InpBaseCapital      = 0.0;     // Capital base (ej: 1500 de 10000). 0 = todo el balance
+input group "=== SL PROTEGIDO OPCIONAL PARA NIVELES 1-2 ==="
+input bool   InpEnableTrailingLevels12 = false; // Activar protección SL en niveles 1 y 2
+input double InpActivationPoints      = 210;   // Ganancia en puntos que activa el movimiento
+input double InpProtectedSL           = 205;   // SL protegido desde el precio de entrada
+
+input group "=== BASE HISTÓRICA (ESTADÍSTICAS, NO LOTE) ==="
+input ENUM_RISK_BASE_MODE InpRiskBaseMode = RISK_BASE_FULL_BALANCE; // Estadística histórica (no cambia el cálculo de niveles)
+input double InpBaseCapital      = 0.0;     // Base estadística histórica; 0 = no aplica
 
 input group "=== HORARIO DE SESIÓN ==="
 input bool   InpUseSessionFilter          = false;   // Filtrar nuevas entradas por horario
@@ -66,7 +87,7 @@ input string InpComment     = "QA_EA";
 //| CONSTANTES                                                       |
 //+------------------------------------------------------------------+
 #define PNL_W             320
-#define PNL_H_OPERAR      390
+#define PNL_H_OPERAR      520
 #define PNL_H_DETAILS     720
 #define TAB_H             28
 #define CONTENT_Y0        96
@@ -96,6 +117,7 @@ string GV_BASE_START;
 string GV_BASE_HIGH;
 string g_BaseFileName;
 string GV_LIMIT_PRICE;
+string GV_STEP;
 
 //+------------------------------------------------------------------+
 //| NOMBRES DE ARCHIVOS COMPARTIDOS                                 |
@@ -117,21 +139,28 @@ struct TradeRecord
    double tp;
    double profit;
    ulong  splitGroupId;
+   int    stepLevel;
+   bool   advActive;
+   bool   slMoved;
 };
 
 //+------------------------------------------------------------------+
 //| GLOBALES                                                         |
 //+------------------------------------------------------------------+
+int         CurrentStep       = 1;
+double      LevelRiskPercent[20];
+double      Activation_Points  = 210.0;
+double      Protected_SL       = 205.0;
 string      g_LastActionMessage = "Listo. Seleccione una acción.";
 bool        g_LastActionError = false;
 datetime    g_LastActionTime = 0;
 int         ActiveTab      = TAB_OPERAR;
 double      SL_Points;          // SL real que se envía en la orden
 double      TP_Points;          // TP real que se envía en la orden
-double      RiskPercent       = 4.0;   // Porcentaje aplicado a la base de riesgo
+double      RiskPercent       = 4.0;   // Porcentaje del nivel activo aplicado al balance actual
 double      RiskUSD           = 0.0;   // Importe objetivo, redondeado hacia arriba
 double      g_HighWaterBalance= 0.0;   // Máximo balance observado y persistido
-double      g_RiskBase        = 0.0;   // Base efectiva sobre la que se aplica el porcentaje
+double      g_RiskBase        = 0.0;   // Balance actual usado para el porcentaje del nivel
 double      g_BaseCapital     = 0.0;   // Capital base configurado (modo capital base)
 double      g_BaseStartBalance= 0.0;   // Balance de referencia al crear la base
 double      g_BaseHighWater   = 0.0;   // Base máxima alcanzada (nunca disminuye)
@@ -184,6 +213,10 @@ void BuildTabConfig();
 void RefreshTabBar();
 void SyncAllTrades();
 void RecalcLots();
+void LoadLevelRiskPercents();
+void ManageOpenPositions();
+bool ModifySL(ulong ticket,double newSL);
+int StepFromComment(string comment);
 void UpdateHighWaterBalance();
 void UpdateRiskBase();
 void UpdateRiskAmount();
@@ -251,8 +284,8 @@ void ExportStateToFile()
    json += "  \"login\": " + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + ",\n";
    json += "  \"broker\": \"" + AccountInfoString(ACCOUNT_COMPANY) + "\",\n";
    json += "  \"server\": \"" + AccountInfoString(ACCOUNT_SERVER) + "\",\n";
-   json += "  \"version\": \"5.51\",\n";
-   json += "  \"close_mode\": \"TP_FIJO_SIN_TRAILING\",\n";
+   json += "  \"version\": \"5.52\",\n";
+   json += "  \"close_mode\": \"TP_FIJO_SL_PROTEGIDO_NIVELES_1_2\",\n";
    json += "  \"session_filter_enabled\": " + (InpUseSessionFilter ? "true" : "false") + ",\n";
    json += "  \"session_start\": \"" + InpSessionStart + "\",\n";
    json += "  \"session_end\": \"" + InpSessionEnd + "\",\n";
@@ -261,12 +294,14 @@ void ExportStateToFile()
    json += "  \"friday_close_minutes\": " + IntegerToString(InpFridayCloseMinutes) + ",\n";
    json += "  \"friday_close_fallback_time\": \"" + InpFridayMarketCloseFallback + "\",\n";
 
-   // Riesgo calculado sobre la base elegida: balance completo o capital base
-   string baseMode=(UseCapitalBase()?"capital_base":"full_balance");
-   string lotsMode=(UseCapitalBase()?"from_capital_base_percent":"from_high_water_balance_percent");
+   // Cada nivel usa su porcentaje configurable sobre el balance actual.
+   string baseMode="current_balance";
+   string lotsMode="from_level_percent_of_current_balance";
    json += "  \"risk_percent\": " + RiskPercentText() + ",\n";
+   json += "  \"current_level\": " + IntegerToString(CurrentStep) + ",\n";
+   json += "  \"level_risk_percent\": " + RiskPercentText() + ",\n";
    json += "  \"risk_base_mode\": \"" + baseMode + "\",\n";
-   json += "  \"risk_base\": " + DoubleToString(g_RiskBase, 2) + ",\n";
+   json += "  \"risk_base\": " + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",\n";
    json += "  \"risk_base_capital\": " + DoubleToString(g_BaseCapital, 2) + ",\n";
    json += "  \"risk_base_start_balance\": " + DoubleToString(g_BaseStartBalance, 2) + ",\n";
    json += "  \"high_water_balance\": " + DoubleToString(g_HighWaterBalance, 2) + ",\n";
@@ -276,7 +311,10 @@ void ExportStateToFile()
    json += "  \"lots_mode\": \"" + lotsMode + "\",\n";
    json += "  \"lot_warning\": " + IntegerToString(g_LotWarn) + ",\n";
    json += "  \"limit_price\": " + DoubleToString(g_LimitPrice, 8) + ",\n";
-   json += "  \"trailing_stop\": false,\n";
+   json += "  \"trailing_stop\": " + (InpEnableTrailingLevels12 ? "true" : "false") + ",\n";
+   json += "  \"trailing_levels\": \"1-2\",\n";
+   json += "  \"trailing_activation_points\": " + DoubleToString(InpActivationPoints, 1) + ",\n";
+   json += "  \"trailing_protected_sl_points\": " + DoubleToString(InpProtectedSL, 1) + ",\n";
 
    json += "  \"last_action_message\": \"" + JsonEscape(g_LastActionMessage) + "\",\n";
    json += "  \"last_action_error\": " + (g_LastActionError?"true":"false") + ",\n";
@@ -284,6 +322,7 @@ void ExportStateToFile()
 
    // Parámetros
    json += "  \"sl_points\": " + DoubleToString(SL_Points, 1) + ",\n";
+   json += "  \"current_level_risk_percent\": " + RiskPercentText() + ",\n";
    json += "  \"tp_points\": " + DoubleToString(TP_Points, 1) + ",\n";
    json += "  \"max_lots_per_order\": " + DoubleToString(InpMaxLotsPerOrder, 1) + ",\n";
    json += "  \"split_delay_ms\": " + IntegerToString(InpSplitDelayMs) + ",\n";
@@ -295,6 +334,7 @@ void ExportStateToFile()
    json += "  \"risk_percent_balance\": " + DoubleToString(RiskPercentBalance(g_Lots), 2) + ",\n";
    json += "  \"expected_loss_percent_high_water\": " + DoubleToString(ExpectedLossPercentRiskBase(g_Lots), 2) + ",\n";
    json += "  \"expected_loss_percent_risk_base\": " + DoubleToString(ExpectedLossPercentRiskBase(g_Lots), 2) + ",\n";
+   json += "  \"expected_loss_percent_balance\": " + DoubleToString(RiskPercentBalance(g_Lots), 2) + ",\n";
 
    // Cuenta
    json += "  \"balance\": " + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",\n";
@@ -416,7 +456,7 @@ void ReadCommandsFromFile()
    // Los comandos del dashboard para cambiarlo se ignoran a propósito.
    if(ExtractJsonDouble(content, "set_risk_percent") > 0.0 ||
       ExtractJsonDouble(content, "set_risk_usd") > 0.0)
-      Print("ℹ El riesgo solo se cambia desde las Entradas (InpRiskPercent); comando ignorado.");
+      Print("ℹ Los porcentajes de riesgo se configuran por nivel en Entradas; comando ignorado.");
 
    // ── Parsear SL de división (para el lote) ────
    double newDiv = ExtractJsonDouble(content, "set_risk_div_sl");
@@ -523,6 +563,7 @@ void InitGlobalVarKeys()
    GV_BASE_HIGH        =GV_PREFIX+"BASHWM_"+accountSuffix;
    g_BaseFileName      ="GQP_BASE_"+accountSuffix+".dat";
    GV_LIMIT_PRICE      =GV_PREFIX+"LIMIT_"+suffix;
+   GV_STEP             =GV_PREFIX+"STEP_"+suffix;
 }
 
 double LoadHighWaterBalanceFromFile()
@@ -621,13 +662,21 @@ void SaveState()
    GlobalVariableSet(GV_DIV_INP,InpRiskDivPoints);
    SaveBaseState();
    GlobalVariableSet(GV_LIMIT_PRICE,g_LimitPrice);
+   GlobalVariableSet(GV_STEP,(double)CurrentStep);
    SaveStateToFile();
 }
 
 void LoadState()
 {
-   // El porcentaje de riesgo viene SIEMPRE de las Entradas; nada lo sobreescribe.
-   RiskPercent=(InpRiskPercent>0)?NormalizeDouble(InpRiskPercent,8):0.0;
+   // Restaura el nivel activo; los porcentajes individuales siempre vienen de Entradas.
+   CurrentStep=1;
+   if(GlobalVariableCheck(GV_STEP))
+   {
+      int savedStep=(int)GlobalVariableGet(GV_STEP);
+      if(savedStep>=1&&savedStep<=20) CurrentStep=savedStep;
+   }
+   LoadLevelRiskPercents();
+   RiskPercent=LevelRiskPercent[CurrentStep-1];
    RiskDivPoints=(InpRiskDivPoints>=1)?NormalizeDouble(InpRiskDivPoints,0):100.0;
 
    bool loadedGV=false;
@@ -656,12 +705,14 @@ void LoadState()
 
    // El archivo de respaldo restaura el divisor solo si sus inputs coinciden.
    if(!loadedGV) LoadStateFromFile(true);
+   // Vuelve a aplicar el porcentaje del nivel después de restaurar la configuración.
+   RiskPercent=LevelRiskPercent[CurrentStep-1];
 
    g_BaseCapital=(InpBaseCapital>0.0)?NormalizeDouble(InpBaseCapital,2):0.0;
    LoadBaseState();
 
    RecalcLots();
-   Print("💰 Riesgo: ",RiskPercentText(),"% de ",RiskBaseLabel()," = ",
+   Print("💰 Riesgo nivel ",CurrentStep,": ",RiskPercentText(),"% del balance actual = ",
          DoubleToString(RiskUSD,2)," ",AcctCur(),
          " | lote: ",DoubleToString(g_Lots,2)," (",_Symbol,")");
 }
@@ -677,6 +728,7 @@ void SaveStateToFile()
    int handle=FileOpen(fname,FILE_WRITE|FILE_TXT|FILE_ANSI);
    if(handle==INVALID_HANDLE) return;
    FileWriteString(handle,"RISK_PERCENT="+RiskPercentText()+"\n");
+   FileWriteString(handle,"CURRENT_STEP="+IntegerToString(CurrentStep)+"\n");
    FileWriteString(handle,"RISK_DIV="+DoubleToString(RiskDivPoints,0)+"\n");
    FileWriteString(handle,"RISK_DIV_INPUT="+DoubleToString(InpRiskDivPoints,0)+"\n");
    FileWriteString(handle,"RISK_BASE_MODE="+IntegerToString((int)InpRiskBaseMode)+"\n");
@@ -711,6 +763,11 @@ bool LoadStateFromFile(bool loadRiskSettings)
       if(key=="RISK_PERCENT") savedPercent=StringToDouble(val);
       else if(key=="RISK_DIV") savedDiv=StringToDouble(val);
       else if(key=="RISK_DIV_INPUT") savedDivInput=StringToDouble(val);
+      else if(key=="CURRENT_STEP"&&!GlobalVariableCheck(GV_STEP))
+      {
+         int level=(int)StringToInteger(val);
+         if(level>=1&&level<=20) CurrentStep=level;
+      }
       else if(key=="LIMIT_PRICE")
       {
          double lp=StringToDouble(val);
@@ -826,12 +883,14 @@ void UpdateRiskBase()
 void UpdateRiskAmount()
 {
    UpdateRiskBase();
-   if(RiskPercent<=0.0||g_RiskBase<=0.0)
+   double currentBalance=AccountInfoDouble(ACCOUNT_BALANCE);
+   g_RiskBase=currentBalance;
+   if(RiskPercent<=0.0||currentBalance<=0.0)
    {
       RiskUSD=0.0;
       return;
    }
-   double rawRisk=g_RiskBase*RiskPercent/100.0;
+   double rawRisk=currentBalance*RiskPercent/100.0;
    // Se redondea el monto hacia arriba a la unidad entera de la moneda de cuenta.
    RiskUSD=NormalizeDouble(MathMax(1.0,MathCeil(rawRisk-0.000000001)),2);
 }
@@ -860,19 +919,12 @@ bool UseCapitalBase()
 
 string RiskBaseShort()
 {
-   string cur=AcctCur();
-   if(UseCapitalBase())
-      return "BASE "+DoubleToString(g_BaseHighWater,2)+" "+cur+
-             " (capital "+DoubleToString(g_BaseCapital,2)+" + ganancias)";
-   return "MÁX. BALANCE "+DoubleToString(g_HighWaterBalance,2)+" "+cur;
+   return "BALANCE ACTUAL "+DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),2)+" "+AcctCur();
 }
 
 string RiskBaseLabel()
 {
-   if(UseCapitalBase())
-      return "la base "+DoubleToString(g_BaseCapital,2)+" "+AcctCur()+" + ganancias ("+
-             DoubleToString(g_BaseHighWater,2)+" "+AcctCur()+")";
-   return "el máximo balance ("+DoubleToString(g_HighWaterBalance,2)+" "+AcctCur()+")";
+   return "el balance actual ("+DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),2)+" "+AcctCur()+")";
 }
 
 string RiskPercentText()
@@ -932,8 +984,9 @@ double RiskPercentBalance(double lots)
 
 double ExpectedLossPercentRiskBase(double lots)
 {
-   if(g_RiskBase<=0.0) return 0.0;
-   return (CalcRiskDollars(lots)/g_RiskBase)*100.0;
+   double balance=AccountInfoDouble(ACCOUNT_BALANCE);
+   if(balance<=0.0) return 0.0;
+   return (CalcRiskDollars(lots)/balance)*100.0;
 }
 
 // Ganancia si la posición/orden llega al TP
@@ -1012,8 +1065,30 @@ double CalcLotFromRisk(int &warn)
    return NormalizeDouble(lot,vdg);
 }
 
+void LoadLevelRiskPercents()
+{
+   LevelRiskPercent[0]=InpRiskPercentLevel1;  LevelRiskPercent[1]=InpRiskPercentLevel2;
+   LevelRiskPercent[2]=InpRiskPercentLevel3;  LevelRiskPercent[3]=InpRiskPercentLevel4;
+   LevelRiskPercent[4]=InpRiskPercentLevel5;  LevelRiskPercent[5]=InpRiskPercentLevel6;
+   LevelRiskPercent[6]=InpRiskPercentLevel7;  LevelRiskPercent[7]=InpRiskPercentLevel8;
+   LevelRiskPercent[8]=InpRiskPercentLevel9;  LevelRiskPercent[9]=InpRiskPercentLevel10;
+   LevelRiskPercent[10]=InpRiskPercentLevel11; LevelRiskPercent[11]=InpRiskPercentLevel12;
+   LevelRiskPercent[12]=InpRiskPercentLevel13; LevelRiskPercent[13]=InpRiskPercentLevel14;
+   LevelRiskPercent[14]=InpRiskPercentLevel15; LevelRiskPercent[15]=InpRiskPercentLevel16;
+   LevelRiskPercent[16]=InpRiskPercentLevel17; LevelRiskPercent[17]=InpRiskPercentLevel18;
+   LevelRiskPercent[18]=InpRiskPercentLevel19; LevelRiskPercent[19]=InpRiskPercentLevel20;
+   for(int i=0;i<20;i++)
+      if(LevelRiskPercent[i]<0.0||LevelRiskPercent[i]>100.0)
+      {
+         Print("⚠ Porcentaje inválido en nivel ",i+1,"; se bloquea el riesgo de ese nivel.");
+         LevelRiskPercent[i]=0.0;
+      }
+}
+
 void RecalcLots()
 {
+   int levelIndex=MathMax(0,MathMin(19,CurrentStep-1));
+   RiskPercent=LevelRiskPercent[levelIndex];
    UpdateRiskAmount();
    g_Lots=CalcLotFromRisk(g_LotWarn);
 }
@@ -1130,6 +1205,14 @@ void EnforceSLTP()
    }
 }
 
+int StepFromComment(string comment)
+{
+   int marker=StringFind(comment,"_L");
+   if(marker<0) return 0;
+   int level=(int)StringToInteger(StringSubstr(comment,marker+2));
+   return (level>=1&&level<=20)?level:0;
+}
+
 //+------------------------------------------------------------------+
 //| SYNC TRADES                                                      |
 //+------------------------------------------------------------------+
@@ -1157,8 +1240,28 @@ void SyncAllTrades()
       g_Trades[idx].tp=PositionGetDouble(POSITION_TP);
       g_Trades[idx].profit=PositionGetDouble(POSITION_PROFIT);
       g_Trades[idx].splitGroupId=0;
+      g_Trades[idx].stepLevel=StepFromComment(PositionGetString(POSITION_COMMENT));
+      g_Trades[idx].advActive=(InpEnableTrailingLevels12&&g_Trades[idx].stepLevel<=2);
+      g_Trades[idx].slMoved=false;
       for(int p2=0;p2<prevCount;p2++)
-         if(prev[p2].ticket==ticket) { g_Trades[idx].splitGroupId=prev[p2].splitGroupId; break; }
+         if(prev[p2].ticket==ticket)
+         {
+            g_Trades[idx].splitGroupId=prev[p2].splitGroupId;
+            if(prev[p2].stepLevel>=1&&prev[p2].stepLevel<=20) g_Trades[idx].stepLevel=prev[p2].stepLevel;
+            g_Trades[idx].advActive=prev[p2].advActive;
+            g_Trades[idx].slMoved=prev[p2].slMoved;
+            break;
+         }
+      if(g_Trades[idx].stepLevel<1||g_Trades[idx].stepLevel>20) g_Trades[idx].stepLevel=CurrentStep;
+      if(InpEnableTrailingLevels12&&g_Trades[idx].stepLevel<=2&&SL_Points>0)
+      {
+         double locked=(g_Trades[idx].orderType==POSITION_TYPE_BUY)?
+            g_Trades[idx].openPrice+InpProtectedSL*SymbolInfoDouble(_Symbol,SYMBOL_POINT):
+            g_Trades[idx].openPrice-InpProtectedSL*SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+         if((g_Trades[idx].orderType==POSITION_TYPE_BUY&&g_Trades[idx].sl>=locked)||
+            (g_Trades[idx].orderType==POSITION_TYPE_SELL&&g_Trades[idx].sl<=locked&&g_Trades[idx].sl>0))
+            g_Trades[idx].slMoved=true;
+      }
       g_TradeCount++;
    }
 
@@ -1177,8 +1280,16 @@ void SyncAllTrades()
       g_Trades[idx].sl=OrderGetDouble(ORDER_SL);
       g_Trades[idx].tp=OrderGetDouble(ORDER_TP);
       g_Trades[idx].profit=0.0; g_Trades[idx].splitGroupId=0;
+      g_Trades[idx].stepLevel=StepFromComment(OrderGetString(ORDER_COMMENT));
+      g_Trades[idx].advActive=false; g_Trades[idx].slMoved=false;
+      if(g_Trades[idx].stepLevel<1||g_Trades[idx].stepLevel>20) g_Trades[idx].stepLevel=CurrentStep;
       for(int p2=0;p2<prevCount;p2++)
-         if(prev[p2].ticket==ticket) { g_Trades[idx].splitGroupId=prev[p2].splitGroupId; break; }
+         if(prev[p2].ticket==ticket)
+         {
+            g_Trades[idx].splitGroupId=prev[p2].splitGroupId;
+            g_Trades[idx].stepLevel=prev[p2].stepLevel;
+            break;
+         }
       g_TradeCount++;
    }
 
@@ -1290,7 +1401,7 @@ void BuildStaticStructure()
    g_PanelHeight=(ActiveTab==TAB_OPERAR)?PNL_H_OPERAR:PNL_H_DETAILS;
    ObjRect(PFX+"BG",x,y,W,g_PanelHeight,C'18,18,28',C'70,70,160',2);
    ObjRect(PFX+"TITLE_BG",x,y,W,30,C'8,8,42',C'70,70,200',1);
-   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.51  ",
+   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.52  ",
           clrGold,11,"Arial Bold",ANCHOR_CENTER);
    ObjLbl(PFX+"CUR",x+W-8,y+10,AcctCur(),C'150,150,190',7,"Arial Bold",ANCHOR_RIGHT_UPPER);
 
@@ -1406,15 +1517,28 @@ void BuildTabOperar()
    int cx=x+8,cw=W-16;
    int dg=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
 
-   // El riesgo es informativo: solo se cambia desde las Entradas (InpRiskPercent).
+   // Los porcentajes de cada nivel se configuran individualmente en Entradas.
    ObjRect(PFX_OP+"RISK_BG",cx,y,cw,34,C'30,28,18',C'95,90,45',1);
    ObjLbl(PFX_OP+"RISK_L1",cx+6,y+3,
-      "RIESGO "+RiskPercentText()+"% · "+RiskBaseShort(),clrGold,8,"Arial Bold");
+      "NIVEL "+IntegerToString(CurrentStep)+" · RIESGO "+RiskPercentText()+"% DEL BALANCE",clrGold,8,"Arial Bold");
    ObjLbl(PFX_OP+"RISK_L2",cx+6,y+17,
-      "Fijo: cámbialo solo en Entradas · "+DoubleToString(RiskUSD,2)+" "+AcctCur()+
-      " · lote "+DoubleToString(g_Lots,2),
+      "Balance actual: "+DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),2)+" "+AcctCur()+
+      " · riesgo "+DoubleToString(RiskUSD,2)+" · lote "+DoubleToString(g_Lots,2),
       C'160,160,190',7,"Arial");
    y+=42;
+
+   ObjLbl(PFX_OP+"LEVEL_LABEL",cx+2,y,"NIVEL DE OPERACIÓN · RIESGO % DEL BALANCE",clrSilver,8,"Arial Bold");
+   y+=15;
+   int levelW=(cw-8)/5,levelH=23;
+   for(int level=1;level<=20;level++)
+   {
+      int col=(level-1)%5,row=(level-1)/5;
+      string buttonText=IntegerToString(level)+"  "+DoubleToString(LevelRiskPercent[level-1],1)+"%";
+      ObjBtn(PFX_OP+"STEP"+IntegerToString(level),cx+col*(levelW+2),y+row*(levelH+2),levelW,levelH,
+             buttonText,(level==CurrentStep)?clrGold:C'42,42,62',
+             (level==CurrentStep)?clrBlack:clrWhite,7,"Arial Bold");
+   }
+   y+=4*(levelH+2)+5;
 
    // Precio único que usan BUY LIMIT y SELL LIMIT.
    ObjLbl(PFX_OP+"LIMIT_LABEL",cx+2,y,"PRECIO PARA ORDEN LIMIT",clrSilver,8,"Arial Bold");
@@ -1569,13 +1693,12 @@ void BuildTabConfig()
    string cur=AcctCur();
    double riskUSD=CalcRiskDollars(g_Lots);
    double profitUSD=CalcProfitDollars(g_Lots);
-   double pctBase=(g_RiskBase>0)?(riskUSD/g_RiskBase)*100.0:0.0;
+   double balanceForRisk=AccountInfoDouble(ACCOUNT_BALANCE);
+   double pctBase=(balanceForRisk>0)?(riskUSD/balanceForRisk)*100.0:0.0;
    string loteTxt=StringFormat("%.2f",g_Lots);
    if(g_LotWarn==1) loteTxt+=" ⚠MIN";
    if(g_LotWarn==2) loteTxt+=" ⚠MAX";
-   string baseModeTxt=UseCapitalBase()?"Capital base":"Balance completo";
-   string baseCapitalTxt=UseCapitalBase()?StringFormat("%.2f %s",g_BaseCapital,cur):"no aplica";
-   string baseStartTxt=(g_BaseStartBalance>0.0)?StringFormat("%.2f %s",g_BaseStartBalance,cur):"no aplica";
+   string baseModeTxt="Balance actual";
 
    string cfgL[CFG_ROWS],cfgV[CFG_ROWS]; color cfgC[CFG_ROWS];
    cfgL[0]="Simbolo"; cfgV[0]=_Symbol; cfgC[0]=clrWhite;
@@ -1583,16 +1706,16 @@ void BuildTabConfig()
    cfgL[2]="SL de la orden"; cfgV[2]=StringFormat("%.0f pts",SL_Points); cfgC[2]=clrTomato;
    cfgL[3]="TP de la orden"; cfgV[3]=StringFormat("%.0f pts",TP_Points); cfgC[3]=clrDodgerBlue;
    cfgL[4]="R:R"; cfgV[4]=StringFormat("1:%.2f",TP_Points/MathMax(SL_Points,1)); cfgC[4]=clrMagenta;
-   cfgL[5]="Riesgo por op."; cfgV[5]=StringFormat("%.2f %s / %s%%",RiskUSD,cur,RiskPercentText()); cfgC[5]=clrGold;
+   cfgL[5]="Nivel / riesgo"; cfgV[5]=StringFormat("%d · %.2f %s / %s%%",CurrentStep,RiskUSD,cur,RiskPercentText()); cfgC[5]=clrGold;
    cfgL[6]="SL de división"; cfgV[6]=StringFormat("%.0f pts",RiskDivPoints); cfgC[6]=clrGold;
    cfgL[7]="Lote calculado"; cfgV[7]=loteTxt; cfgC[7]=(g_LotWarn==0)?clrLimeGreen:clrOrange;
    cfgL[8]="Pierde con SL"; cfgV[8]=StringFormat("-%.2f %s (%.2f%%)",riskUSD,cur,pctBase); cfgC[8]=clrTomato;
    cfgL[9]="Gana con TP"; cfgV[9]=StringFormat("+%.2f %s",profitUSD,cur); cfgC[9]=clrLimeGreen;
-   cfgL[10]="Modo de base"; cfgV[10]=baseModeTxt; cfgC[10]=UseCapitalBase()?clrGold:clrDodgerBlue;
-   cfgL[11]="Base de riesgo"; cfgV[11]=StringFormat("%.2f %s",g_RiskBase,cur); cfgC[11]=clrGold;
-   cfgL[12]="Capital base"; cfgV[12]=baseCapitalTxt; cfgC[12]=clrGold;
-   cfgL[13]="Balance de referencia"; cfgV[13]=baseStartTxt; cfgC[13]=clrSilver;
-   cfgL[14]="Cierre"; cfgV[14]="TP FIJO · SIN TRAILING"; cfgC[14]=clrGold;
+   cfgL[10]="Base de cálculo"; cfgV[10]=baseModeTxt; cfgC[10]=clrDodgerBlue;
+   cfgL[11]="Balance actual"; cfgV[11]=StringFormat("%.2f %s",AccountInfoDouble(ACCOUNT_BALANCE),cur); cfgC[11]=clrGold;
+   cfgL[12]="SL 1:2 niveles 1-2"; cfgV[12]=InpEnableTrailingLevels12?"ACTIVO":"OPCIONAL · OFF"; cfgC[12]=InpEnableTrailingLevels12?clrLimeGreen:clrSilver;
+   cfgL[13]="Activa / SL protegido"; cfgV[13]=StringFormat("%.0f / %.0f pts",InpActivationPoints,InpProtectedSL); cfgC[13]=clrSilver;
+   cfgL[14]="Cierre"; cfgV[14]=InpEnableTrailingLevels12?"TP FIJO · SL PROTEGIDO NIV.1-2":"TP FIJO · SL FIJO"; cfgC[14]=clrGold;
    cfgL[15]="Horario de sesión";
    cfgV[15]=InpUseSessionFilter?(InpSessionStart+" - "+InpSessionEnd):"Sin filtro";
    cfgC[15]=InpUseSessionFilter?clrDodgerBlue:clrSilver;
@@ -1616,17 +1739,15 @@ void BuildTabConfig()
    }
 
    ObjSep(PFX_CFG+"S2",cx,y,cw); y+=6;
-   int cfgBtnW=(cw-4)/2;
-   ObjBtn(PFX_CFG+"SAVESTATE",cx,y,cfgBtnW,24,"💾 Guardar estado",C'30,80,30',clrWhite,8,"Arial Bold");
-   ObjBtn(PFX_CFG+"RESETBASE",cx+cfgBtnW+4,y,cfgBtnW,24,"⟲ Reiniciar base",C'95,60,20',clrWhite,8,"Arial Bold");
+   ObjBtn(PFX_CFG+"SAVESTATE",cx,y,cw,24,"💾 Guardar estado",C'30,80,30',clrWhite,8,"Arial Bold");
    y+=30;
    ObjBtn(PFX_CFG+"RESETHWM",cx,y,cw,24,"Reiniciar máximo al balance actual",C'120,50,25',clrWhite,8,"Arial Bold");
    y+=30;
    ObjRect(PFX_CFG+"NOTE_BG",cx,y,cw,56,C'24,32,24',C'50,100,50',1);
-   ObjLbl(PFX_CFG+"NOTE1",cx+6,y+4,"Lote = monto objetivo / (pts divisor x valor punto/lote).",clrLimeGreen,7,"Arial");
-   ObjLbl(PFX_CFG+"NOTE2",cx+6,y+16,"El SL de división SOLO calcula el lote; el SL de la orden es otro",clrSilver,7,"Arial");
-   ObjLbl(PFX_CFG+"NOTE3",cx+6,y+28,"y NUNCA se mueve. Riesgo = InpRiskPercent % de la base: solo",clrSilver,7,"Arial");
-   ObjLbl(PFX_CFG+"NOTE4",cx+6,y+40,"se cambia en Entradas. La base solo baja mediante reset manual.",clrGold,7,"Arial");
+   ObjLbl(PFX_CFG+"NOTE1",cx+6,y+4,"Lote = riesgo del nivel / (pts divisor x valor punto/lote).",clrLimeGreen,7,"Arial");
+   ObjLbl(PFX_CFG+"NOTE2",cx+6,y+16,"Los niveles 1-20 usan % individual del balance actual.",clrSilver,7,"Arial");
+   ObjLbl(PFX_CFG+"NOTE3",cx+6,y+28,"El SL protegido 1:2 es opcional y solo aplica a niveles 1-2.",clrSilver,7,"Arial");
+   ObjLbl(PFX_CFG+"NOTE4",cx+6,y+40,"Activación / protección SL en puntos: ver Entradas del EA.",clrGold,7,"Arial");
 }
 
 //+------------------------------------------------------------------+
@@ -1711,6 +1832,50 @@ void SyncLimitLinePrice()
    }
 }
 
+bool ModifySL(ulong ticket,double newSL)
+{
+   if(!PositionSelectByTicket(ticket)) return false;
+   MqlTradeRequest req={}; MqlTradeResult res={};
+   req.action=TRADE_ACTION_SLTP; req.position=ticket;
+   req.symbol=PositionGetString(POSITION_SYMBOL);
+   req.sl=newSL; req.tp=PositionGetDouble(POSITION_TP);
+   if(!OrderSend(req,res)||res.retcode!=TRADE_RETCODE_DONE) return false;
+   return true;
+}
+
+// Recupera la protección fija de la versión anterior; es opcional y exclusiva de niveles 1-2.
+void ManageOpenPositions()
+{
+   if(!InpEnableTrailingLevels12||InpActivationPoints<=0.0) return;
+   double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+   int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+   bool changed=false;
+   for(int i=0;i<g_TradeCount;i++)
+   {
+      if(g_Trades[i].isPending||g_Trades[i].stepLevel>2||g_Trades[i].slMoved) continue;
+      ulong ticket=g_Trades[i].ticket;
+      if(!PositionSelectByTicket(ticket)) continue;
+      int side=g_Trades[i].orderType;
+      double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
+      double currentSL=PositionGetDouble(POSITION_SL);
+      double mid=(SymbolInfoDouble(_Symbol,SYMBOL_ASK)+SymbolInfoDouble(_Symbol,SYMBOL_BID))*0.5;
+      double favorable=(side==POSITION_TYPE_BUY)?(mid-openPrice)/point:(openPrice-mid)/point;
+      if(favorable<InpActivationPoints) continue;
+      double protectedSL=(side==POSITION_TYPE_BUY)?
+         NormalizeDouble(openPrice+InpProtectedSL*point,digits):
+         NormalizeDouble(openPrice-InpProtectedSL*point,digits);
+      bool improves=(side==POSITION_TYPE_BUY)?(currentSL<protectedSL||currentSL==0.0):
+                                                (currentSL>protectedSL||currentSL==0.0);
+      if(improves&&ModifySL(ticket,protectedSL))
+      {
+         g_Trades[i].slMoved=true;
+         g_Trades[i].sl=protectedSL;
+         changed=true;
+      }
+   }
+   if(changed&&ActiveTab==TAB_POSIC) RebuildActiveTab();
+}
+
 //+------------------------------------------------------------------+
 //| CIERRES (solo informativo: no hay gestion de SL, ni trailing)   |
 //+------------------------------------------------------------------+
@@ -1736,7 +1901,16 @@ void LogClosedTrade(const TradeRecord &rec)
    if(!found) return;
    Print(StringFormat("🔚 #%I64u %s %.2f lots | P&L: %s%.2f %s | %s",rec.ticket,_Symbol,rec.lots,
                       (cp>=0)?"+":"",cp,AcctCur(),
-                      (cp>0)?"✅ cerró en positivo (TP)":(cp<0?"⛔ cerró en negativo (SL)":"➖ neutra")));
+                      (cp>0)?"✅ cerró en positivo (TP/SL protegido)":(cp<0?"⛔ cerró en negativo (SL)":"➖ neutra")));
+   int previousStep=CurrentStep;
+   if(cp>0.0&&!rec.slMoved) CurrentStep=1;
+   else if(cp>0.0&&rec.slMoved) CurrentStep=MathMax(1,CurrentStep-((rec.stepLevel<10)?3:4));
+   else if(cp<0.0) CurrentStep=MathMin(20,CurrentStep+1);
+   if(CurrentStep!=previousStep)
+   {
+      RecalcLots(); SaveState(); ExportStateToFile();
+      Print("💾 Nivel tras cierre: ",CurrentStep," | Riesgo: ",RiskPercentText(),"% del balance actual");
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -2356,7 +2530,11 @@ bool SendEntryOrder(ENUM_ORDER_TYPE ot,double lp=0.0)
       req.deviation=20;
       req.type_filling=pending?ORDER_FILLING_RETURN:MarketOrderFillingMode(_Symbol);
       req.type_time=ORDER_TIME_GTC;
-      req.comment=InpComment+(pending?"_LMT":"_TPF");
+      string levelSuffix=StringFormat("_L%d",CurrentStep);
+      string commentPrefix=InpComment;
+      int maxPrefix=31-StringLen(levelSuffix);
+      if(StringLen(commentPrefix)>maxPrefix) commentPrefix=StringSubstr(commentPrefix,0,maxPrefix);
+      req.comment=commentPrefix+levelSuffix;
       if(!SymbolInfoTick(_Symbol,tick)||tick.ask<=0||tick.bid<=0)
       {
          RejectAction(action,"se perdieron las cotizaciones durante el envío.");
@@ -2405,6 +2583,8 @@ int OnInit()
 {
    SL_Points=InpSL_Points;
    TP_Points=InpTP_Points;
+   Activation_Points=InpActivationPoints;
+   Protected_SL=InpProtectedSL;
    PNL_X=InpPanelX; PNL_Y=InpPanelY;
    g_TradeCount=0; g_ScrollOffset=0;
    ArrayResize(g_Trades,0);
@@ -2423,13 +2603,10 @@ int OnInit()
 
    if(g_LimitPrice > 0.0) UpdateLimitLine();
 
-   if(InpRiskPercent<=0)
-      Print("⚠ InpRiskPercent debe ser mayor que cero; las entradas quedarán bloqueadas.");
+   if(LevelRiskPercent[CurrentStep-1]<=0)
+      Print("⚠ El porcentaje del nivel actual debe ser mayor que cero; las entradas quedarán bloqueadas.");
    if(InpRiskBaseMode==RISK_BASE_CAPITAL&&InpBaseCapital<=0.0)
-      Print("⚠ InpRiskBaseMode = Capital base pero InpBaseCapital es 0; se usa el balance completo.");
-   if(UseCapitalBase())
-      Print("📌 Capital base ",DoubleToString(InpBaseCapital,2)," ",AcctCur(),
-            ": el porcentaje se aplica sobre esa base mas las ganancias, no sobre el balance completo.");
+      Print("ℹ La estadística de capital base no aplica: los porcentajes de nivel usan siempre el balance actual.");
    if(InpUseSessionFilter)
    {
       int sessionStart,sessionEnd;
@@ -2445,7 +2622,8 @@ int OnInit()
    // Exportar estado inicial
    ExportStateToFile();
 
-   Print("EA v5.51 TP FIJO (sin trailing) | Riesgo ",RiskPercentText(),"% de ",RiskBaseLabel(),
+   Print("EA v5.52 TP FIJO | Nivel ",CurrentStep," riesgo ",RiskPercentText(),"% del balance actual",
+         " | SL niveles 1-2: ",(InpEnableTrailingLevels12?"ACTIVO":"OFF"),
          " = ",DoubleToString(RiskUSD,2)," ",AcctCur()," por op",
          " | SL división ", DoubleToString(RiskDivPoints,0), " pts -> lote ", DoubleToString(g_Lots,2),
          " | SL orden ", DoubleToString(SL_Points,0), " pts | TP ", DoubleToString(TP_Points,0), " pts",
@@ -2484,7 +2662,8 @@ void OnTick()
    // ── Lógica del asistente ──
    RecalcLots();               // el lote depende del riesgo calculado y del tick value
    SyncAllTrades();
-   EnforceSLTP();            // asegura SL/TP, NUNCA los mueve (sin trailing)
+   EnforceSLTP();            // restaura SL/TP faltantes sin sobrescribir protecciones
+   ManageOpenPositions();     // SL protegido opcional en niveles 1-2
    FlushClosedQueue();       // log de cada cierre (por TP o por SL)
    UpdateInfoBar();
    SyncLimitLinePrice();
@@ -2575,6 +2754,17 @@ void OnChartEvent(const int id,const long &lparam,
 
    for(int t=0;t<N_TABS;t++)
       if(sparam==PFX+"TAB"+IntegerToString(t)){ActiveTab=t;RebuildActiveTab();return;}
+
+   if(StringFind(sparam,PFX_OP+"STEP")==0)
+   {
+      int selected=(int)StringToInteger(StringSubstr(sparam,StringLen(PFX_OP+"STEP")));
+      if(selected>=1&&selected<=20)
+      {
+         CurrentStep=selected;
+         RecalcLots(); SaveState(); ExportStateToFile(); UpdateInfoBar(); RebuildActiveTab();
+      }
+      return;
+   }
 
    // ── Precio límite ──
    if(sparam==PFX_OP+"ASK")
