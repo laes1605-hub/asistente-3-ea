@@ -85,7 +85,7 @@ class SourceContracts(unittest.TestCase):
     def test_twenty_level_percentages_use_current_balance(self):
         self.assertEqual(len(re.findall(r'input double InpRiskPercentLevel\d+\s*=', SOURCE)), 20)
         self.assertIn('double rawRisk=currentBalance*RiskPercent/100.0;', function("UpdateRiskAmount"))
-        self.assertIn('LevelRiskPercent[level-1]', function("BuildTabOperar"))
+        self.assertIn('LevelRiskPercent[0]=InpRiskPercentLevel1', function("LoadLevelRiskPercents"))
         self.assertIn('GlobalVariableSet(GV_STEP,(double)CurrentStep)', function("SaveState"))
         self.assertIn('current_level', function("ExportStateToFile"))
 
@@ -96,6 +96,11 @@ class SourceContracts(unittest.TestCase):
         self.assertIn('selected>=1&&selected<=MaxActiveLevel()', SOURCE)
         self.assertIn('CurrentStep=MathMin(MaxActiveLevel(),CurrentStep+1)', function("LogClosedTrade"))
         self.assertIn('levels_to_show', function("ExportStateToFile"))
+
+    def test_level_buttons_show_only_level_number(self):
+        body = function("BuildTabOperar")
+        self.assertIn('string buttonText=IntegerToString(level);', body)
+        self.assertNotIn('DoubleToString(LevelRiskPercent[level-1]', body)
 
     def test_protection_is_optional_and_applies_across_levels(self):
         body = function("ManageOpenPositions")

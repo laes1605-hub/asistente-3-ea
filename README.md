@@ -1,13 +1,13 @@
 # Asistente 3 EA
 
-La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.53). Incluye niveles 1–20 calculados como porcentaje del balance actual y protección SL opcional para todas las operaciones, sin importar el nivel.
+La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.54). Incluye niveles 1–20 calculados como porcentaje del balance actual y protección SL opcional para todas las operaciones, sin importar el nivel.
 
 
-## Novedades v5.53: riesgo por nivel y protección SL global
+## Novedades v5.54: riesgo por nivel y protección SL global
 
 ### Niveles 1–20
 
-- El panel OPERAR muestra los botones desde el nivel 1 hasta `InpLevelsToShow` (1–20, predeterminado 20). Por ejemplo, si configuras 16, solo aparecen los niveles 1–16. El selector y la progresión automática quedan limitados a ese máximo; si luego reduces el valor, el nivel guardado se ajusta al nuevo límite.
+- El panel OPERAR muestra botones con **solo el número del nivel** (sin el porcentaje), desde el nivel 1 hasta `InpLevelsToShow` (1–20, predeterminado 20). Por ejemplo, si configuras 16, solo aparecen los niveles 1–16. El selector y la progresión automática quedan limitados a ese máximo; si luego reduces el valor, el nivel guardado se ajusta al nuevo límite.
 - En las Entradas del EA puedes configurar `InpRiskPercentLevel1` … `InpRiskPercentLevel20`. Cada valor es un porcentaje independiente del **balance actual**; todos arrancan en 4.0% para conservar el riesgo inicial anterior. Ajusta cada nivel a tu plan antes de operar.
 - El EA aumenta un nivel al detectar un cierre negativo; un cierre positivo sin SL protegido vuelve al nivel 1. Una salida positiva por SL protegido reduce tres niveles (o cuatro desde nivel 10), sin bajar de 1. Los niveles se limitan a 20. Como antes, si se ejecutan varias órdenes divididas, cada posición cerrada se evalúa individualmente.
 - El importe del nivel se redondea hacia arriba a la unidad entera de la moneda de cuenta. El cálculo del lote usa `InpRiskDivPoints`; si no coincide con el SL de la orden, la pérdida real estimada puede diferir del importe objetivo. La pestaña CONFIG y el indicador “SI PIERDE” muestran esa proyección.
