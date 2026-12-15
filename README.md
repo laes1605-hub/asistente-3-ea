@@ -1,9 +1,9 @@
 # Asistente 3 EA
 
-La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.52). Incluye niveles 1–20 calculados como porcentaje del balance actual y gestión opcional de SL protegido en niveles 1–2.
+La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.53). Incluye niveles 1–20 calculados como porcentaje del balance actual y protección SL opcional para todas las operaciones, sin importar el nivel.
 
 
-## Novedades v5.52: riesgo por nivel y SL protegido opcional
+## Novedades v5.53: riesgo por nivel y protección SL global
 
 ### Niveles 1–20
 
@@ -12,9 +12,9 @@ La versión vigente es `Asistente 3 - TP Fijo.mq5` (v5.52). Incluye niveles 1–
 - El EA aumenta un nivel al detectar un cierre negativo; un cierre positivo sin SL protegido vuelve al nivel 1. Una salida positiva por SL protegido reduce tres niveles (o cuatro desde nivel 10), sin bajar de 1. Los niveles se limitan a 20. Como antes, si se ejecutan varias órdenes divididas, cada posición cerrada se evalúa individualmente.
 - El importe del nivel se redondea hacia arriba a la unidad entera de la moneda de cuenta. El cálculo del lote usa `InpRiskDivPoints`; si no coincide con el SL de la orden, la pérdida real estimada puede diferir del importe objetivo. La pestaña CONFIG y el indicador “SI PIERDE” muestran esa proyección.
 
-### SL protegido opcional de niveles 1–2
+### Protección SL opcional en todos los niveles
 
-`InpEnableTrailingLevels12` está desactivado de forma predeterminada. Si lo activas, solo operaciones etiquetadas con nivel 1 o 2 podrán usar la protección recuperada de la versión anterior: al alcanzar `InpActivationPoints`, mueve una sola vez el SL a `InpProtectedSL` puntos desde la entrada. No es un trailing continuo; una vez movido, el SL permanece fijo. Los demás niveles mantienen su SL original.
+`InpEnableProtectedSL` define el estado inicial (desactivado por defecto). También puedes activarlo o desactivarlo con el botón **SL PROTEGIDO** de OPERAR; el estado elegido se guarda para ese símbolo/magic entre reinicios. Activado, protege las posiciones existentes y nuevas de este EA (símbolo y magic actuales), sin importar su nivel: al alcanzar `InpActivationPoints`, mueve una sola vez el SL a `InpProtectedSL` puntos desde la entrada. No es un trailing continuo. Al apagar el botón, intenta restaurar el SL original de cada operación protegida; si el broker rechaza alguna modificación, avisa y reintenta en los siguientes ticks/temporizador.
 
 ## Novedad v5.51: lotaje redondeado hacia arriba
 

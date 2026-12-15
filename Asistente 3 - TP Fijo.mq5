@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|                  Asistente 3 - TP Fijo.mq5   (v5.52)              |
+//|                  Asistente 3 - TP Fijo.mq5   (v5.53)              |
 //|                                                                  |
 //|   Riesgo porcentual por nivel sobre el balance actual. Cada uno  |
 //|   de los niveles 1-20 tiene un porcentaje editable en Entradas.  |
@@ -7,13 +7,13 @@
 //|   Los lotes se calculan con un divisor de puntos configurable.   |
 //|   El lote se calcula con el divisor de puntos y se ajusta hacia  |
 //|   arriba al paso del broker, respetando su mínimo y máximo.      |
-//|   SL/TP fijos; SL protegido opcional solo en niveles 1 y 2.      |
+//|   SL/TP fijos; SL protegido opcional en cualquier nivel.      |
 //|   Del resto, igual que el original: linea de limite, split de    |
 //|   lotes, enforce de SL/TP, JSON para el dashboard, persistencia  |
 //|   y tabs OPERAR / CUENTA / POSIC / CONFIG.                       |
 //+------------------------------------------------------------------+
 #property copyright "Gestión Cuantitativa EA"
-#property version   "5.52"
+#property version   "5.53"
 #property strict
 
 //+------------------------------------------------------------------+
@@ -57,8 +57,8 @@ input double InpRiskPercentLevel20 = 4.0;
 input double InpRiskDivPoints    = 100;     // Puntos de división para calcular el lote
                                              // Puede diferir del SL real de la orden
 
-input group "=== SL PROTEGIDO OPCIONAL PARA NIVELES 1-2 ==="
-input bool   InpEnableTrailingLevels12 = false; // Activar protección SL en niveles 1 y 2
+input group "=== SL PROTEGIDO OPCIONAL PARA TODAS LAS OPERACIONES ==="
+input bool   InpEnableProtectedSL = false; // Activar protección SL para todas las operaciones
 input double InpActivationPoints      = 210;   // Ganancia en puntos que activa el movimiento
 input double InpProtectedSL           = 205;   // SL protegido desde el precio de entrada
 
@@ -119,6 +119,7 @@ string GV_BASE_HIGH;
 string g_BaseFileName;
 string GV_LIMIT_PRICE;
 string GV_STEP;
+string GV_PROTECTED_SL;
 
 //+------------------------------------------------------------------+
 //| NOMBRES DE ARCHIVOS COMPARTIDOS                                 |
@@ -137,6 +138,7 @@ struct TradeRecord
    double lots;
    double openPrice;
    double sl;
+   double initialSL;
    double tp;
    double profit;
    ulong  splitGroupId;
@@ -149,6 +151,7 @@ struct TradeRecord
 //| GLOBALES                                                         |
 //+------------------------------------------------------------------+
 int         CurrentStep       = 1;
+bool        g_ProtectedSLEnabled = false;
 double      LevelRiskPercent[20];
 double      Activation_Points  = 210.0;
 double      Protected_SL       = 205.0;
@@ -198,6 +201,7 @@ int g_LastSessionCleanupDate = -1;
 int g_LastFridayCloseDate = -1;
 datetime g_LastSessionAttemptAt = 0;
 datetime g_LastFridayAttemptAt = 0;
+datetime g_LastRestoreWarningAt = 0;
 
 //+------------------------------------------------------------------+
 //| FORWARD DECLARATIONS                                             |
@@ -217,6 +221,8 @@ void RecalcLots();
 void LoadLevelRiskPercents();
 void ManageOpenPositions();
 bool ModifySL(ulong ticket,double newSL);
+bool RestoreProtectedStops();
+string TradeStateKey(string tag,ulong ticket);
 int StepFromComment(string comment);
 int MaxActiveLevel();
 void UpdateHighWaterBalance();
@@ -286,8 +292,8 @@ void ExportStateToFile()
    json += "  \"login\": " + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + ",\n";
    json += "  \"broker\": \"" + AccountInfoString(ACCOUNT_COMPANY) + "\",\n";
    json += "  \"server\": \"" + AccountInfoString(ACCOUNT_SERVER) + "\",\n";
-   json += "  \"version\": \"5.52\",\n";
-   json += "  \"close_mode\": \"TP_FIJO_SL_PROTEGIDO_NIVELES_1_2\",\n";
+   json += "  \"version\": \"5.53\",\n";
+   json += "  \"close_mode\": \"TP_FIJO_SL_PROTEGIDO_ALL_LEVELS\",\n";
    json += "  \"session_filter_enabled\": " + (InpUseSessionFilter ? "true" : "false") + ",\n";
    json += "  \"session_start\": \"" + InpSessionStart + "\",\n";
    json += "  \"session_end\": \"" + InpSessionEnd + "\",\n";
@@ -314,8 +320,8 @@ void ExportStateToFile()
    json += "  \"lots_mode\": \"" + lotsMode + "\",\n";
    json += "  \"lot_warning\": " + IntegerToString(g_LotWarn) + ",\n";
    json += "  \"limit_price\": " + DoubleToString(g_LimitPrice, 8) + ",\n";
-   json += "  \"trailing_stop\": " + (InpEnableTrailingLevels12 ? "true" : "false") + ",\n";
-   json += "  \"trailing_levels\": \"1-2\",\n";
+   json += "  \"trailing_stop\": " + (g_ProtectedSLEnabled ? "true" : "false") + ",\n";
+   json += "  \"trailing_scope\": \"all_levels\",\n";
    json += "  \"trailing_activation_points\": " + DoubleToString(InpActivationPoints, 1) + ",\n";
    json += "  \"trailing_protected_sl_points\": " + DoubleToString(InpProtectedSL, 1) + ",\n";
 
@@ -567,6 +573,7 @@ void InitGlobalVarKeys()
    g_BaseFileName      ="GQP_BASE_"+accountSuffix+".dat";
    GV_LIMIT_PRICE      =GV_PREFIX+"LIMIT_"+suffix;
    GV_STEP             =GV_PREFIX+"STEP_"+suffix;
+   GV_PROTECTED_SL          =GV_PREFIX+"PROTECTED_SL_"+suffix;
 }
 
 double LoadHighWaterBalanceFromFile()
@@ -666,6 +673,7 @@ void SaveState()
    SaveBaseState();
    GlobalVariableSet(GV_LIMIT_PRICE,g_LimitPrice);
    GlobalVariableSet(GV_STEP,(double)CurrentStep);
+   GlobalVariableSet(GV_PROTECTED_SL,g_ProtectedSLEnabled?1.0:0.0);
    SaveStateToFile();
 }
 
@@ -673,6 +681,9 @@ void LoadState()
 {
    // Restaura el nivel activo; los porcentajes individuales siempre vienen de Entradas.
    CurrentStep=1;
+   g_ProtectedSLEnabled=InpEnableProtectedSL;
+   if(GlobalVariableCheck(GV_PROTECTED_SL))
+      g_ProtectedSLEnabled=(GlobalVariableGet(GV_PROTECTED_SL)>0.5);
    if(GlobalVariableCheck(GV_STEP))
    {
       int savedStep=(int)GlobalVariableGet(GV_STEP);
@@ -733,6 +744,7 @@ void SaveStateToFile()
    if(handle==INVALID_HANDLE) return;
    FileWriteString(handle,"RISK_PERCENT="+RiskPercentText()+"\n");
    FileWriteString(handle,"CURRENT_STEP="+IntegerToString(CurrentStep)+"\n");
+   FileWriteString(handle,"PROTECTED_SL="+(g_ProtectedSLEnabled?"1":"0")+"\n");
    FileWriteString(handle,"RISK_DIV="+DoubleToString(RiskDivPoints,0)+"\n");
    FileWriteString(handle,"RISK_DIV_INPUT="+DoubleToString(InpRiskDivPoints,0)+"\n");
    FileWriteString(handle,"RISK_BASE_MODE="+IntegerToString((int)InpRiskBaseMode)+"\n");
@@ -772,6 +784,8 @@ bool LoadStateFromFile(bool loadRiskSettings)
          int level=(int)StringToInteger(val);
          if(level>=1&&level<=20) CurrentStep=level;
       }
+      else if(key=="PROTECTED_SL"&&!GlobalVariableCheck(GV_PROTECTED_SL))
+         g_ProtectedSLEnabled=(StringToInteger(val)>0);
       else if(key=="LIMIT_PRICE")
       {
          double lp=StringToDouble(val);
@@ -1246,31 +1260,35 @@ void SyncAllTrades()
       g_Trades[idx].lots=PositionGetDouble(POSITION_VOLUME);
       g_Trades[idx].openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
       g_Trades[idx].sl=PositionGetDouble(POSITION_SL);
+      g_Trades[idx].initialSL=g_Trades[idx].sl;
       g_Trades[idx].tp=PositionGetDouble(POSITION_TP);
       g_Trades[idx].profit=PositionGetDouble(POSITION_PROFIT);
       g_Trades[idx].splitGroupId=0;
       g_Trades[idx].stepLevel=StepFromComment(PositionGetString(POSITION_COMMENT));
-      g_Trades[idx].advActive=(InpEnableTrailingLevels12&&g_Trades[idx].stepLevel<=2);
+      g_Trades[idx].advActive=g_ProtectedSLEnabled;
       g_Trades[idx].slMoved=false;
+      bool managed=(PositionGetInteger(POSITION_MAGIC)==InpMagicNumber);
+      string originalSLKey=TradeStateKey("ORIGSL",ticket);
+      string protectedKey=TradeStateKey("PROTECTED",ticket);
+      if(managed&&GlobalVariableCheck(originalSLKey))
+         g_Trades[idx].initialSL=GlobalVariableGet(originalSLKey);
+      else if(managed&&g_Trades[idx].initialSL>0.0)
+         GlobalVariableSet(originalSLKey,g_Trades[idx].initialSL);
+      if(managed&&GlobalVariableCheck(protectedKey))
+         g_Trades[idx].slMoved=(GlobalVariableGet(protectedKey)>0.5);
       for(int p2=0;p2<prevCount;p2++)
          if(prev[p2].ticket==ticket)
          {
             g_Trades[idx].splitGroupId=prev[p2].splitGroupId;
             if(prev[p2].stepLevel>=1&&prev[p2].stepLevel<=20) g_Trades[idx].stepLevel=prev[p2].stepLevel;
             g_Trades[idx].advActive=prev[p2].advActive;
-            g_Trades[idx].slMoved=prev[p2].slMoved;
+            g_Trades[idx].slMoved=(g_Trades[idx].slMoved||prev[p2].slMoved);
+            if(prev[p2].initialSL>0.0) g_Trades[idx].initialSL=prev[p2].initialSL;
             break;
          }
+      if(managed&&g_Trades[idx].initialSL>0.0)
+         GlobalVariableSet(originalSLKey,g_Trades[idx].initialSL);
       if(g_Trades[idx].stepLevel<1||g_Trades[idx].stepLevel>20) g_Trades[idx].stepLevel=CurrentStep;
-      if(InpEnableTrailingLevels12&&g_Trades[idx].stepLevel<=2&&SL_Points>0)
-      {
-         double locked=(g_Trades[idx].orderType==POSITION_TYPE_BUY)?
-            g_Trades[idx].openPrice+InpProtectedSL*SymbolInfoDouble(_Symbol,SYMBOL_POINT):
-            g_Trades[idx].openPrice-InpProtectedSL*SymbolInfoDouble(_Symbol,SYMBOL_POINT);
-         if((g_Trades[idx].orderType==POSITION_TYPE_BUY&&g_Trades[idx].sl>=locked)||
-            (g_Trades[idx].orderType==POSITION_TYPE_SELL&&g_Trades[idx].sl<=locked&&g_Trades[idx].sl>0))
-            g_Trades[idx].slMoved=true;
-      }
       g_TradeCount++;
    }
 
@@ -1287,6 +1305,7 @@ void SyncAllTrades()
       g_Trades[idx].lots=OrderGetDouble(ORDER_VOLUME_CURRENT);
       g_Trades[idx].openPrice=OrderGetDouble(ORDER_PRICE_OPEN);
       g_Trades[idx].sl=OrderGetDouble(ORDER_SL);
+      g_Trades[idx].initialSL=g_Trades[idx].sl;
       g_Trades[idx].tp=OrderGetDouble(ORDER_TP);
       g_Trades[idx].profit=0.0; g_Trades[idx].splitGroupId=0;
       g_Trades[idx].stepLevel=StepFromComment(OrderGetString(ORDER_COMMENT));
@@ -1410,7 +1429,7 @@ void BuildStaticStructure()
    g_PanelHeight=(ActiveTab==TAB_OPERAR)?PNL_H_OPERAR:PNL_H_DETAILS;
    ObjRect(PFX+"BG",x,y,W,g_PanelHeight,C'18,18,28',C'70,70,160',2);
    ObjRect(PFX+"TITLE_BG",x,y,W,30,C'8,8,42',C'70,70,200',1);
-   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.52  ",
+   ObjLbl(OBJ_TITLE,x+W/2,y+7,"  ASISTENTE 3 · TP FIJO  v5.53  ",
           clrGold,11,"Arial Bold",ANCHOR_CENTER);
    ObjLbl(PFX+"CUR",x+W-8,y+10,AcctCur(),C'150,150,190',7,"Arial Bold",ANCHOR_RIGHT_UPPER);
 
@@ -1549,6 +1568,10 @@ void BuildTabOperar()
              (level==CurrentStep)?clrBlack:clrWhite,7,"Arial Bold");
    }
    y+=4*(levelH+2)+5;
+   ObjBtn(PFX_OP+"PROTECTED_SL",cx,y,cw,24,
+          g_ProtectedSLEnabled?"SL PROTEGIDO: ACTIVO":"SL PROTEGIDO: INACTIVO",
+          g_ProtectedSLEnabled?C'20,90,45':C'55,55,65',clrWhite,8,"Arial Bold");
+   y+=30;
 
    // Precio único que usan BUY LIMIT y SELL LIMIT.
    ObjLbl(PFX_OP+"LIMIT_LABEL",cx+2,y,"PRECIO PARA ORDEN LIMIT",clrSilver,8,"Arial Bold");
@@ -1723,9 +1746,9 @@ void BuildTabConfig()
    cfgL[9]="Gana con TP"; cfgV[9]=StringFormat("+%.2f %s",profitUSD,cur); cfgC[9]=clrLimeGreen;
    cfgL[10]="Base de cálculo"; cfgV[10]=baseModeTxt; cfgC[10]=clrDodgerBlue;
    cfgL[11]="Balance actual"; cfgV[11]=StringFormat("%.2f %s",AccountInfoDouble(ACCOUNT_BALANCE),cur); cfgC[11]=clrGold;
-   cfgL[12]="SL 1:2 niveles 1-2"; cfgV[12]=InpEnableTrailingLevels12?"ACTIVO":"OPCIONAL · OFF"; cfgC[12]=InpEnableTrailingLevels12?clrLimeGreen:clrSilver;
+   cfgL[12]="SL protegido (todos los niveles)"; cfgV[12]=g_ProtectedSLEnabled?"ACTIVO":"DESACTIVADO"; cfgC[12]=g_ProtectedSLEnabled?clrLimeGreen:clrSilver;
    cfgL[13]="Activa / SL protegido"; cfgV[13]=StringFormat("%.0f / %.0f pts",InpActivationPoints,InpProtectedSL); cfgC[13]=clrSilver;
-   cfgL[14]="Cierre"; cfgV[14]=InpEnableTrailingLevels12?"TP FIJO · SL PROTEGIDO NIV.1-2":"TP FIJO · SL FIJO"; cfgC[14]=clrGold;
+   cfgL[14]="Cierre"; cfgV[14]=g_ProtectedSLEnabled?"TP FIJO · SL PROTEGIDO":"TP FIJO · SL FIJO"; cfgC[14]=clrGold;
    cfgL[15]="Horario de sesión";
    cfgV[15]=InpUseSessionFilter?(InpSessionStart+" - "+InpSessionEnd):"Sin filtro";
    cfgC[15]=InpUseSessionFilter?clrDodgerBlue:clrSilver;
@@ -1756,7 +1779,7 @@ void BuildTabConfig()
    ObjRect(PFX_CFG+"NOTE_BG",cx,y,cw,56,C'24,32,24',C'50,100,50',1);
    ObjLbl(PFX_CFG+"NOTE1",cx+6,y+4,"Lote = riesgo del nivel / (pts divisor x valor punto/lote).",clrLimeGreen,7,"Arial");
    ObjLbl(PFX_CFG+"NOTE2",cx+6,y+16,"Los niveles 1-20 usan % individual del balance actual.",clrSilver,7,"Arial");
-   ObjLbl(PFX_CFG+"NOTE3",cx+6,y+28,"El SL protegido 1:2 es opcional y solo aplica a niveles 1-2.",clrSilver,7,"Arial");
+   ObjLbl(PFX_CFG+"NOTE3",cx+6,y+28,"El SL protegido es opcional y aplica a todos los niveles.",clrSilver,7,"Arial");
    ObjLbl(PFX_CFG+"NOTE4",cx+6,y+40,"Activación / protección SL en puntos: ver Entradas del EA.",clrGold,7,"Arial");
 }
 
@@ -1842,6 +1865,16 @@ void SyncLimitLinePrice()
    }
 }
 
+string TradeStateKey(string tag,ulong ticket)
+{
+   string identity=_Symbol+"|"+AccountInfoString(ACCOUNT_SERVER);
+   long hash=0;
+   for(int i=0;i<StringLen(identity);i++)
+      hash=(hash*31+(long)StringGetCharacter(identity,i))%1000000007;
+   return GV_PREFIX+tag+"_"+IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))+"_"+
+          IntegerToString(hash)+"_"+StringFormat("%I64u",ticket);
+}
+
 bool ModifySL(ulong ticket,double newSL)
 {
    if(!PositionSelectByTicket(ticket)) return false;
@@ -1853,18 +1886,62 @@ bool ModifySL(ulong ticket,double newSL)
    return true;
 }
 
-// Recupera la protección fija de la versión anterior; es opcional y exclusiva de niveles 1-2.
+bool RestoreProtectedStops()
+{
+   bool changed=false;
+   int failed=0;
+   for(int i=0;i<g_TradeCount;i++)
+   {
+      if(g_Trades[i].isPending||!g_Trades[i].slMoved) continue;
+      ulong ticket=g_Trades[i].ticket;
+      if(!PositionSelectByTicket(ticket)) continue;
+      if(PositionGetInteger(POSITION_MAGIC)!=(long)InpMagicNumber) continue;
+      double originalSL=g_Trades[i].initialSL;
+      double currentSL=PositionGetDouble(POSITION_SL);
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      if(MathAbs(currentSL-originalSL)<=point*0.5)
+      {
+         g_Trades[i].slMoved=false;
+         GlobalVariableDel(TradeStateKey("PROTECTED",ticket));
+         continue;
+      }
+      if(ModifySL(ticket,originalSL))
+      {
+         g_Trades[i].sl=originalSL;
+         g_Trades[i].slMoved=false;
+         GlobalVariableDel(TradeStateKey("PROTECTED",ticket));
+         changed=true;
+      }
+      else failed++;
+   }
+   if(failed>0&&(g_LastRestoreWarningAt==0||TimeCurrent()-g_LastRestoreWarningAt>=60))
+   {
+      Print("⚠ No se pudo restaurar el SL original de ",failed,
+            " posición(es); se reintentará mientras la protección esté apagada.");
+      g_LastRestoreWarningAt=TimeCurrent();
+   }
+   if(changed&&ActiveTab==TAB_POSIC) RebuildActiveTab();
+   return (failed==0);
+}
+
+// Protección fija opcional para cualquier operación, sin depender del nivel activo.
 void ManageOpenPositions()
 {
-   if(!InpEnableTrailingLevels12||InpActivationPoints<=0.0) return;
+   if(!g_ProtectedSLEnabled)
+   {
+      RestoreProtectedStops();
+      return;
+   }
+   if(InpActivationPoints<=0.0) return;
    double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
    int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
    bool changed=false;
    for(int i=0;i<g_TradeCount;i++)
    {
-      if(g_Trades[i].isPending||g_Trades[i].stepLevel>2||g_Trades[i].slMoved) continue;
+      if(g_Trades[i].isPending||g_Trades[i].slMoved) continue;
       ulong ticket=g_Trades[i].ticket;
       if(!PositionSelectByTicket(ticket)) continue;
+      if(PositionGetInteger(POSITION_MAGIC)!=(long)InpMagicNumber) continue;
       int side=g_Trades[i].orderType;
       double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
       double currentSL=PositionGetDouble(POSITION_SL);
@@ -1880,6 +1957,7 @@ void ManageOpenPositions()
       {
          g_Trades[i].slMoved=true;
          g_Trades[i].sl=protectedSL;
+         GlobalVariableSet(TradeStateKey("PROTECTED",ticket),1.0);
          changed=true;
       }
    }
@@ -1909,6 +1987,8 @@ void LogClosedTrade(const TradeRecord &rec)
       cp=HistoryDealGetDouble(dt,DEAL_PROFIT); found=true; break;
    }
    if(!found) return;
+   GlobalVariableDel(TradeStateKey("ORIGSL",rec.ticket));
+   GlobalVariableDel(TradeStateKey("PROTECTED",rec.ticket));
    Print(StringFormat("🔚 #%I64u %s %.2f lots | P&L: %s%.2f %s | %s",rec.ticket,_Symbol,rec.lots,
                       (cp>=0)?"+":"",cp,AcctCur(),
                       (cp>0)?"✅ cerró en positivo (TP/SL protegido)":(cp<0?"⛔ cerró en negativo (SL)":"➖ neutra")));
@@ -2634,8 +2714,8 @@ int OnInit()
    // Exportar estado inicial
    ExportStateToFile();
 
-   Print("EA v5.52 TP FIJO | Nivel ",CurrentStep," riesgo ",RiskPercentText(),"% del balance actual",
-         " | SL niveles 1-2: ",(InpEnableTrailingLevels12?"ACTIVO":"OFF"),
+   Print("EA v5.53 TP FIJO | Nivel ",CurrentStep," riesgo ",RiskPercentText(),"% del balance actual",
+         " | SL protegido: ",(g_ProtectedSLEnabled?"ACTIVO":"OFF"),
          " = ",DoubleToString(RiskUSD,2)," ",AcctCur()," por op",
          " | SL división ", DoubleToString(RiskDivPoints,0), " pts -> lote ", DoubleToString(g_Lots,2),
          " | SL orden ", DoubleToString(SL_Points,0), " pts | TP ", DoubleToString(TP_Points,0), " pts",
@@ -2675,7 +2755,7 @@ void OnTick()
    RecalcLots();               // el lote depende del riesgo calculado y del tick value
    SyncAllTrades();
    EnforceSLTP();            // restaura SL/TP faltantes sin sobrescribir protecciones
-   ManageOpenPositions();     // SL protegido opcional en niveles 1-2
+   ManageOpenPositions();     // SL protegido opcional para todas las operaciones
    FlushClosedQueue();       // log de cada cierre (por TP o por SL)
    UpdateInfoBar();
    SyncLimitLinePrice();
@@ -2716,6 +2796,7 @@ void OnTimer()
    ProcessTradingSchedule();
    RecalcLots();
    SyncAllTrades();
+   ManageOpenPositions();
    FlushClosedQueue();
    UpdateInfoBar();
    if(g_TradeCount!=previousCount||MathAbs(g_Lots-previousLots)>0.0000001||
@@ -2766,6 +2847,23 @@ void OnChartEvent(const int id,const long &lparam,
 
    for(int t=0;t<N_TABS;t++)
       if(sparam==PFX+"TAB"+IntegerToString(t)){ActiveTab=t;RebuildActiveTab();return;}
+
+   if(sparam==PFX_OP+"PROTECTED_SL")
+   {
+      g_ProtectedSLEnabled=!g_ProtectedSLEnabled;
+      SaveState();
+      if(g_ProtectedSLEnabled)
+         SetActionStatus("SL protegido activo para las operaciones abiertas y nuevas de todos los niveles.");
+      else
+      {
+         bool restored=RestoreProtectedStops();
+         SetActionStatus(restored?"SL protegido desactivado; se restauraron los SL originales.":
+                                  "SL protegido desactivado; no se pudieron restaurar todos los SL y se reintentará.",!restored);
+      }
+      ExportStateToFile();
+      RebuildActiveTab();
+      return;
+   }
 
    if(StringFind(sparam,PFX_OP+"STEP")==0)
    {

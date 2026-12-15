@@ -97,13 +97,30 @@ class SourceContracts(unittest.TestCase):
         self.assertIn('CurrentStep=MathMin(MaxActiveLevel(),CurrentStep+1)', function("LogClosedTrade"))
         self.assertIn('levels_to_show', function("ExportStateToFile"))
 
-    def test_level_1_2_protection_is_optional_and_uses_legacy_lock(self):
+    def test_protection_is_optional_and_applies_across_levels(self):
         body = function("ManageOpenPositions")
-        self.assertIn('if(!InpEnableTrailingLevels12||InpActivationPoints<=0.0) return;', body)
-        self.assertIn('g_Trades[i].stepLevel>2', body)
+        self.assertIn('if(!g_ProtectedSLEnabled)', body)
+        self.assertIn('if(InpActivationPoints<=0.0) return;', body)
+        self.assertNotIn('stepLevel>2', body)
+        self.assertIn('POSITION_MAGIC)!=(long)InpMagicNumber', body)
         self.assertIn('openPrice+InpProtectedSL*point', body)
         self.assertIn('g_Trades[i].slMoved=true', body)
         self.assertIn('ManageOpenPositions();', function("OnTick"))
+
+    def test_panel_toggle_persists_protected_sl(self):
+        self.assertIn('PFX_OP+"PROTECTED_SL"', function("BuildTabOperar"))
+        self.assertIn('g_ProtectedSLEnabled=!g_ProtectedSLEnabled;', SOURCE)
+        self.assertIn('GlobalVariableSet(GV_PROTECTED_SL,g_ProtectedSLEnabled?1.0:0.0)', function("SaveState"))
+        self.assertIn('GlobalVariableCheck(GV_PROTECTED_SL)', function("LoadState"))
+        self.assertIn('trailing_stop', function("ExportStateToFile"))
+
+    def test_disabling_protection_restores_saved_initial_stop(self):
+        restore = function("RestoreProtectedStops")
+        self.assertIn('double originalSL=g_Trades[i].initialSL;', restore)
+        self.assertIn('ModifySL(ticket,originalSL)', restore)
+        self.assertIn('GlobalVariableDel(TradeStateKey("PROTECTED",ticket))', restore)
+        self.assertIn('RestoreProtectedStops();', function("ManageOpenPositions"))
+        self.assertIn('GlobalVariableSet(originalSLKey,g_Trades[idx].initialSL)', function("SyncAllTrades"))
 
     def test_mql_delimiters(self):
         # Ignorar comentarios, strings, caracteres y colores MQL antes de contar delimitadores.
